@@ -56,7 +56,7 @@ def ensure_fresh_cslc(max_age_hours=3.0):
             return
     print("[data] CSLC odds stale, running fetch_cslc_history.py (incremental)...")
     try:
-        subprocess.run([sys.executable, "oracle/io/fetch_cslc_history.py"],
+        subprocess.run([sys.executable, "oracle/scout/fetch_cslc_history.py"],
                        check=True, cwd=os.path.dirname(os.path.abspath(__file__)))
     except Exception as e:
         print(f"[data] scrape failed ({e}), continuing with existing data")

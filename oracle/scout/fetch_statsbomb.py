@@ -8,7 +8,7 @@ goals-base model bake-off.
 Source: github.com/statsbomb/open-data (every shot carries statsbomb_xg)
 Coverage: 2018 (43/3) + 2022 (43/106) World Cups
 
-Usage: python oracle/io/fetch_statsbomb.py   (incremental, skips already-scraped)
+Usage: python oracle/scout/fetch_statsbomb.py   (incremental, skips already-scraped)
 """
 
 import urllib.request, json, csv, os, time

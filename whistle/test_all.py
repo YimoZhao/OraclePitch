@@ -184,7 +184,7 @@ log("L3.14", "hedge equal split (step10)",
 # L4 LottoNexus
 # =====================================================================
 print("\n--- L4 LottoNexus ---")
-from oracle.io.lotto_nexus import LottoNexus, BetRecord
+from oracle.scout.lotto_nexus import LottoNexus, BetRecord
 
 test_csv = f"{OUT}/test_bets.csv"
 if os.path.exists(test_csv):

@@ -24,7 +24,7 @@
 | **对冲盈亏平衡是死线** | `保证率 > gap/(1-gap)`。体彩价格下大多数对冲达不到 → 仍是 -EV |
 | **改 Dixon-Coles ρ 提不了胜率** | ρ 只影响平局校准，调参是过拟合 |
 | **xG 当模型底座不提升**（`crucible/xg_pooled.py`） | 三届合池最优 cap 不稳定（18要进球/22要xG/26要轻截断），是噪音，**不进生产** |
-| **xG 的正确用法 = 运气探测器** | 不改模型，只在下注时照出"哪些队战绩靠终结运气刷高"（`oracle/strategy/xg_luck.py`） |
+| **xG 的正确用法 = 运气探测器** | 不改模型，只在下注时照出"哪些队战绩靠终结运气刷高"（`oracle/strategy/mirage.py`） |
 | **-EV 的本质** | 抽水（唯一结构性负EV）× 市场高效（无错价可捞）× 足球高噪音（可捞的边极小）。短期噪音让你以为能赢，长期大数定律收走抽水 |
 
 **一句话哲学**：`对冲思维`是唯一可能的 alpha（来自模型看不到的人工判断：伤病/轮换/动机），`泊松+凯利`是基础设施不是盈利来源；任何决策要看 **模型/市场/xG 三者的共识度**——共识才重仓，分歧就轻仓或对冲。
@@ -33,7 +33,7 @@
 
 顶层四个文件夹 = 拆解项目名 OraclePitch + 研究/测试：
 
-- **`oracle/`** — 后端·引擎：数据采集(io) + 泊松攻防模型(core) + 下注/对冲策略(strategy)
+- **`oracle/`** — 后端·引擎：数据采集(scout) + 泊松攻防模型(core) + 下注/对冲策略(strategy)
 - **`pitch/`** — 前端·使用：`matchday.py` 每日下注决策（上场踢球的那半）
 - **`crucible/`** — 研究实验室：回测、假设验证（熔炉）
 - **`whistle/`** — 测试：全量测试（裁判哨，吹罚=抓错）
@@ -51,7 +51,7 @@ FotMob xG →    +Dixon-Coles →                          → 回测(crucible/)
 (运气探测)     胜平负/让球盘概率
 ```
 
-`oracle/` 内三层：**L1 采集（io）→ L2 模型（core）→ L3 决策（strategy）**。xG 作为**旁路的"运气探测器"**接在 L3，不进 L2 模型。
+`oracle/` 内三层：**L1 采集（scout）→ L2 模型（core）→ L3 决策（strategy）**。xG 作为**旁路的"运气探测器"**接在 L3，不进 L2 模型。
 
 ## 安装
 
@@ -71,7 +71,7 @@ python pitch/matchday.py 07-05        # 指定比赛日
 python pitch/matchday.py --all        # 分析所有开售场次
 python pitch/matchday.py --no-fetch   # 跳过抓取, 用本地缓存调试
 
-python oracle/io/fetch_fotmob.py      # 刷新 2026 世界杯 xG(运气探测器数据源)
+python oracle/scout/fetch_fotmob.py      # 刷新 2026 世界杯 xG(运气探测器数据源)
 python whistle/test_all.py            # 全量测试
 
 # 研究/回测(见 crucible/)
@@ -93,13 +93,15 @@ oracle/                      后端·引擎, 包内统一 from oracle.X.Y import
     stadia_sphinx.py         价值检测、分数凯利、three_dim_view
     hedge_calculator.py      对冲底层公式(check_feasible)
     hedge_strategy.py        对冲决策(可行性/选gap/偏主/仓位)      ★大脑
-    xg_luck.py               xG 运气探测器(下注旁路, 不进模型)
-  io/
+    mirage.py                xG 运气探测器(下注旁路, 不进模型; 旧名 xg_luck)
+  scout/                     数据采集层(球探)
+    fetch_results.py         下载国际赛果 results.csv
     fetch_cslc.py            抓今日体彩开售赔率(有头浏览器)
     fetch_cslc_history.py    抓体彩历史赔率+比分
     fetch_fotmob.py          抓 FotMob 真实 xG → data/wc2026_fotmob.csv
     fetch_statsbomb.py       抓 StatsBomb 2018/2022 世界杯 xG(研究用)
-    lotto_nexus.py           投注记录 records/bets.csv
+    cslc_names.py            体彩队名映射(两个 cslc 脚本共用)
+    lotto_nexus.py           投注记录(记账 API, 供 agent 记录)
 
 pitch/matchday.py            ★前端主入口: 每日下注流水线(旧名 daily_bet)
 whistle/test_all.py          全量测试(裁判哨)
@@ -137,7 +139,7 @@ OraclePitch.md               更深的工程架构设计文档 v2
 | mundial_prophet.py | 收缩/先验 | StrengthCalculator | 扫描验证当前最优，锐化会过拟合 |
 | stadia_sphinx.py | KELLY_FRACTION | 1/3 | 全凯利在小样本上过度下注 |
 | hedge_strategy.py | FRICTION | 5% | 对冲摩擦线（偏松，真 EV 线是 gap/(1-gap)） |
-| xg_luck.py | THRESH | 1.5 | 累计\|进球-xG\|超此值才提示"运气虚高" |
+| mirage.py | THRESH | 1.5 | 累计\|进球-xG\|超此值才提示"运气虚高" |
 
 ## 许可 & 数据合规
 

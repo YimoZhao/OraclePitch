@@ -1,5 +1,5 @@
 """
-xg_luck.py — xG luck detector (betting cross-check, NOT a model input)
+mirage.py — xG luck detector (betting cross-check, NOT a model input)
 =====================================================================
 Research finding (crucible/xg_pooled.py): overlaying xG into the 24-month
 strength model does not help and does not generalize, so xG stays OUT of the
@@ -7,8 +7,8 @@ mundial_prophet lambda computation. But xG does reveal which teams' recent
 results are inflated (or deflated) by finishing luck — surfaced as a "luck
 warning" in matchday.
 
-Data: data/wc2026_fotmob.csv (real xG scraped by oracle/io/fetch_fotmob.py).
-Usage: from oracle.strategy.xg_luck import luck_note
+Data: data/wc2026_fotmob.csv (real xG scraped by oracle/scout/fetch_fotmob.py).
+Usage: from oracle.strategy.mirage import luck_note
        note = luck_note("Mexico", "England")   # non-empty only for extreme outliers
 """
 

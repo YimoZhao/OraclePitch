@@ -2,9 +2,9 @@
 CSLC historical odds bulk scraper v4
 ====================================
 Usage:
-  python oracle/io/fetch_cslc_history.py          # incremental
-  python oracle/io/fetch_cslc_history.py --fresh  # wipe and re-scrape
-  python oracle/io/fetch_cslc_history.py --debug  # only the first match
+  python oracle/scout/fetch_cslc_history.py          # incremental
+  python oracle/scout/fetch_cslc_history.py --fresh  # wipe and re-scrape
+  python oracle/scout/fetch_cslc_history.py --debug  # only the first match
 
 Note: the Chinese string literals below (发布时间 / 让球胜平负固定奖金 / 前七天 ...)
 are matched against the live Chinese lottery page and must stay in Chinese.
@@ -13,32 +13,12 @@ are matched against the live Chinese lottery page and must stay in Chinese.
 import sys, csv, os, re, time, random
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from oracle.scout.cslc_names import cslc_to_en
+
 OUT = "data/cslc_history.csv"
 BASE_URL = "https://www.sporttery.cn/zqlszl/?showType=1&uniformLeagueId=2308&seasonId=14110"
 os.makedirs("data", exist_ok=True)
-
-CN_ALIAS = {
-    "葡萄牙": "Portugal", "乌兹别克": "Uzbekistan", "英格兰": "England",
-    "加纳": "Ghana", "巴拿马": "Panama", "克罗地亚": "Croatia",
-    "哥伦比亚": "Colombia", "刚果金": "DR Congo", "瑞士": "Switzerland",
-    "加拿大": "Canada", "波黑": "Bosnia and Herzegovina", "卡塔尔": "Qatar",
-    "苏格兰": "Scotland", "巴西": "Brazil", "摩洛哥": "Morocco",
-    "海地": "Haiti", "南非": "South Africa", "韩国": "South Korea",
-    "厄瓜多尔": "Ecuador", "德国": "Germany", "突尼斯": "Tunisia",
-    "荷兰": "Netherlands", "日本": "Japan", "瑞典": "Sweden",
-    "巴拉圭": "Paraguay", "土耳其": "Turkey", "美国": "United States",
-    "澳大利亚": "Australia", "墨西哥": "Mexico", "伊朗": "Iran",
-    "新西兰": "New Zealand", "比利时": "Belgium", "埃及": "Egypt",
-    "法国": "France", "塞内加尔": "Senegal", "伊拉克": "Iraq",
-    "挪威": "Norway", "阿根廷": "Argentina", "阿尔及利": "Algeria",
-    "阿尔及利亚": "Algeria", "奥地利": "Austria", "约旦": "Jordan",
-    "乌拉圭": "Uruguay", "沙特": "Saudi Arabia", "西班牙": "Spain",
-    "佛得角": "Cape Verde", "捷克": "Czech Republic", "库拉索": "Curaçao",
-    "科特迪瓦": "Ivory Coast", "乌兹别克斯坦": "Uzbekistan",
-}
-
-def cn(name):
-    return CN_ALIAS.get(name.strip(), name.strip())
 
 def split_odds(s):
     return re.findall(r'[1-9]\d*\.\d{2}', s)
@@ -183,8 +163,8 @@ def get_all_matches(page):
                             "matchTime": data.get("matchTime", ""),
                             "home_cn": data["homeAbbCnName"],
                             "away_cn": data.get("awayAbbCnName", ""),
-                            "home": cn(data["homeAbbCnName"]),
-                            "away": cn(data.get("awayAbbCnName", "")),
+                            "home": cslc_to_en(data["homeAbbCnName"]),
+                            "away": cslc_to_en(data.get("awayAbbCnName", "")),
                             "score": score,
                         }
             else:

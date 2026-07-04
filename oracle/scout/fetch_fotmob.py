@@ -9,7 +9,7 @@ Pipeline:
     keys: expected_goals (string like '3.24') / total_shots / ShotsOnTarget
 
 Writes data/wc2026_fotmob.csv, incremental (skips already-scraped match ids).
-Usage: python oracle/io/fetch_fotmob.py
+Usage: python oracle/scout/fetch_fotmob.py
 """
 
 import urllib.request, json, csv, os, time

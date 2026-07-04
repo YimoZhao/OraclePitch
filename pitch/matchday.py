@@ -15,7 +15,7 @@ Usage:
   python pitch/matchday.py --no-fetch  skip fetching, debug with the last local result
 """
 
-import sys, os, urllib.request
+import sys, os
 from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # put repo root on import path
@@ -24,14 +24,12 @@ from oracle.core.mundial_prophet import (
     StrengthCalculator, PoissonPredictor, h2h_adjustment, TeamStrength,
 )
 from oracle.strategy.hedge_strategy import decide, STAKE_TIERS
-from oracle.strategy.xg_luck import luck_note
+from oracle.strategy.mirage import luck_note
+from oracle.scout.fetch_results import update_results, RESULTS_CSV
 
 # --big: remove the 300 cap, scale up when certainty is high (default top tier 6%=300; big 12%=600)
 BIG_TIERS = ((0.85, 0.12), (0.70, 0.08), (0.50, 0.04))
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root (parent of pitch)
-RESULTS_CSV = os.path.join(ROOT, "data", "results.csv")
-RESULTS_URL = "https://raw.githubusercontent.com/martj42/international_results/master/results.csv"
 INIT_CAPITAL = 5000.0
 
 CN = {"W": "Win", "D": "Draw", "L": "Loss"}
@@ -44,21 +42,13 @@ def resolve(name: str) -> str:
     return CN_TO_EN.get(name, norm(name))
 
 
-# ── [1] data ────────────────────────────────────────────────
-def update_results():
-    print("[1/3] updating international results (results.csv) ...")
-    try:
-        urllib.request.urlretrieve(RESULTS_URL, RESULTS_CSV)
-        n = len(load_matches(RESULTS_CSV))
-        print(f"      done: {n} matches")
-    except Exception as e:
-        print(f"      failed ({e}), continuing with local cache")
+# ── [1] data: update international results (see oracle/scout/fetch_results.py) ──
 
 
 # ── [2] today's CSLC open odds ──────────────────────────────
 def fetch_today():
     print("[2/3] fetching today's CSLC open odds (fetch_cslc) ...")
-    from oracle.io.fetch_cslc import fetch
+    from oracle.scout.fetch_cslc import fetch
     rows = fetch()
     games = []
     for r in rows:
