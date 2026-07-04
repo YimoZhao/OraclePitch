@@ -23,7 +23,7 @@ def update_results(verbose=True):
         os.makedirs(os.path.dirname(RESULTS_CSV), exist_ok=True)
         urllib.request.urlretrieve(RESULTS_URL, RESULTS_CSV)
         if verbose:
-            from oracle.core.goal_miner import load_matches
+            from oracle.model.goal_miner import load_matches
             print(f"       done: {len(load_matches(RESULTS_CSV))} matches")
     except Exception as e:
         if verbose:

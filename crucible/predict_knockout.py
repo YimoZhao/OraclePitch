@@ -19,8 +19,8 @@ from collections import defaultdict
 from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from oracle.core.goal_miner import load_matches, builtin_ranks
-from oracle.core.mundial_prophet import StrengthCalculator, PoissonPredictor, h2h_adjustment, TeamStrength
+from oracle.model.goal_miner import load_matches, builtin_ranks
+from oracle.model.mundial_prophet import StrengthCalculator, PoissonPredictor, h2h_adjustment, TeamStrength
 
 START = date(2026, 6, 11)
 

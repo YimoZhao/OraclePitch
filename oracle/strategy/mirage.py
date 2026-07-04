@@ -15,7 +15,7 @@ Usage: from oracle.strategy.mirage import luck_note
 import csv, os
 from collections import defaultdict
 
-from oracle.core.goal_miner import norm
+from oracle.model.goal_miner import norm
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 XG_CSV = os.path.join(_ROOT, "data", "wc2026_fotmob.csv")

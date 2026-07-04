@@ -5,17 +5,14 @@ Load/clean match data and FIFA ranks; normalize team names.
 
 Sources:
   - martj42 international results CSV (results.csv)
-  - FIFA ranking (built-in or external CSV)
-  - Polymarket API (optional)
+  - FIFA ranking (built-in)
 """
 
 from __future__ import annotations
 from datetime import datetime
 import csv
-import json
-import urllib.request
 
-from oracle.core.mundial_prophet import Match
+from oracle.model.mundial_prophet import Match
 
 
 TEAM_ALIAS = {
@@ -75,14 +72,6 @@ def load_matches(path: str) -> list[Match]:
     return matches
 
 
-def load_ranks(path: str) -> dict[str, int]:
-    ranks = {}
-    with open(path, encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            ranks[norm(row["team_name"])] = int(row["fifa_ranking"])
-    return ranks
-
-
 def builtin_ranks() -> dict[str, int]:
     """Built-in approximate FIFA ranks for the 48 teams of the 2026 World Cup."""
     return {
@@ -100,16 +89,3 @@ def builtin_ranks() -> dict[str, int]:
         "Ghana": 72, "Bosnia & Herzegovina": 74, "Haiti": 83,
         "New Zealand": 86, "Curaçao": 90,
     }
-
-
-def fetch_polymarket(slug: str, timeout: int = 10) -> dict | None:
-    """Fetch Polymarket sentiment (optional; failures don't block the pipeline)."""
-    try:
-        req = urllib.request.Request(
-            f"https://gamma-api.polymarket.com/markets?slug={slug}",
-            headers={"User-Agent": "OraclePitch/1.0"},
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode())
-    except Exception:
-        return None

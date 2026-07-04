@@ -19,8 +19,8 @@ import sys, os
 from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # put repo root on import path
-from oracle.core.goal_miner import load_matches, builtin_ranks, cn, norm, TEAM_CN
-from oracle.core.mundial_prophet import (
+from oracle.model.goal_miner import load_matches, builtin_ranks, cn, norm, TEAM_CN
+from oracle.model.mundial_prophet import (
     StrengthCalculator, PoissonPredictor, h2h_adjustment, TeamStrength,
 )
 from oracle.strategy.hedge_strategy import decide, STAKE_TIERS

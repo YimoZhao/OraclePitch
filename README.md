@@ -33,7 +33,7 @@
 
 顶层四个文件夹 = 拆解项目名 OraclePitch + 研究/测试：
 
-- **`oracle/`** — 后端·引擎：数据采集(scout) + 泊松攻防模型(core) + 下注/对冲策略(strategy)
+- **`oracle/`** — 后端·引擎：数据采集(scout) + 泊松攻防模型(model) + 下注/对冲策略(strategy)
 - **`pitch/`** — 前端·使用：`matchday.py` 每日下注决策（上场踢球的那半）
 - **`crucible/`** — 研究实验室：回测、假设验证（熔炉）
 - **`whistle/`** — 测试：全量测试（裁判哨，吹罚=抓错）
@@ -51,7 +51,7 @@ FotMob xG →    +Dixon-Coles →                          → 回测(crucible/)
 (运气探测)     胜平负/让球盘概率
 ```
 
-`oracle/` 内三层：**L1 采集（scout）→ L2 模型（core）→ L3 决策（strategy）**。xG 作为**旁路的"运气探测器"**接在 L3，不进 L2 模型。
+`oracle/` 内三层：**L1 采集（scout）→ L2 模型（model）→ L3 决策（strategy）**。xG 作为**旁路的"运气探测器"**接在 L3，不进 L2 模型。
 
 ## 安装
 
@@ -86,7 +86,7 @@ python crucible/xg_pooled.py          # xG 三届合池验证(结论=不进生�
 
 ```
 oracle/                      后端·引擎, 包内统一 from oracle.X.Y import
-  core/
+  model/
     goal_miner.py            数据加载、球队名标准化、FIFA排名
     mundial_prophet.py       泊松攻防模型、Dixon-Coles、让球盘概率  ★模型
   strategy/

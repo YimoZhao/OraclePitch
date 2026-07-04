@@ -31,7 +31,7 @@ print("=" * 70)
 # L1 GoalMiner
 # =====================================================================
 print("\n--- L1 GoalMiner ---")
-from oracle.core.goal_miner import load_matches, builtin_ranks, norm, cn
+from oracle.model.goal_miner import load_matches, builtin_ranks, norm, cn
 
 matches = load_matches("data/results.csv")
 log("L1.1", "data loaded", len(matches) > 40000, f"{len(matches)} matches")
@@ -49,7 +49,7 @@ log("L1.5", "FIFA ranks", len(ranks) >= 40, f"{len(ranks)} teams")
 # L2 MundialProphet
 # =====================================================================
 print("\n--- L2 MundialProphet ---")
-from oracle.core.mundial_prophet import (
+from oracle.model.mundial_prophet import (
     StrengthCalculator, PoissonPredictor, brier_score,
     h2h_adjustment, handicap_probs, TeamStrength
 )
@@ -242,7 +242,7 @@ log("L5.2", "Brier score", 0 <= avg_bs <= 2, f"{avg_bs:.4f}")
 # End-to-end: model -> hedge decision (hedge_strategy.decide)
 # =====================================================================
 print("\n--- End-to-end ---")
-from oracle.core.mundial_prophet import TeamStrength, PoissonPredictor, handicap_probs
+from oracle.model.mundial_prophet import TeamStrength, PoissonPredictor, handicap_probs
 from oracle.strategy.hedge_strategy import decide, Decision
 
 _pe = PoissonPredictor()

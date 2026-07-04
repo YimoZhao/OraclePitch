@@ -25,7 +25,7 @@ Hedge = detect -> evaluate -> allocate; hedging cuts single-outcome variance.
 from __future__ import annotations
 from dataclasses import dataclass
 
-from oracle.core.mundial_prophet import MatchPrediction, handicap_probs
+from oracle.model.mundial_prophet import MatchPrediction, handicap_probs
 from oracle.strategy.stadia_sphinx import (
     OddsInput, detect_value, three_dim_view,
     fractional_kelly, round_bet,

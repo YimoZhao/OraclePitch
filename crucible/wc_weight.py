@@ -18,8 +18,8 @@ from datetime import date
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from oracle.core.goal_miner import load_matches, builtin_ranks, norm
-from oracle.core.mundial_prophet import (
+from oracle.model.goal_miner import load_matches, builtin_ranks, norm
+from oracle.model.mundial_prophet import (
     StrengthCalculator, PoissonPredictor, h2h_adjustment, TeamStrength,
 )
 
