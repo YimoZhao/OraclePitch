@@ -108,8 +108,7 @@ log("L2.12", "extreme matchups lambda sane", cases_ok, "; ".join(extreme_detail)
 # =====================================================================
 print("\n--- L3 StadiaSphinx ---")
 from oracle.strategy.stadia_sphinx import (
-    OddsInput, Portfolio, PositionManager, DecisionEngine,
-    detect_value, kelly_fraction, pinnacle_check, three_dim_view
+    OddsInput, detect_value, kelly_fraction, pinnacle_check, three_dim_view
 )
 
 # line-type declaration
@@ -139,46 +138,19 @@ log("L3.6", "Pinnacle <=8% normal", d1 == 1.0)
 log("L3.7", "Pinnacle 8-15% half", d2 == 0.5)
 log("L3.8", "Pinnacle >15% no bet", d3 == 0.0)
 
-# position sizing, fractional-Kelly mode: step10/min10, same-group halving
-# (the 1/3 fraction + sample discount are computed in DecisionEngine.evaluate;
-#  pm.apply only rounds / halves same-group / enforces the minimum)
-pm = PositionManager()
-# normal: round to step 10
-amt1, reason1 = pm.apply(300, Portfolio(5000, 5000))
-# same-group halving
-amt2, reason2 = pm.apply(300, Portfolio(5000, 5000, same_group=True))
-# below minimum (<10)
-amt3, _ = pm.apply(5, Portfolio(5000, 5000))
-log("L3.9", "sizing frac-Kelly (step10/same-group halve)",
-    amt1 == 300 and amt2 == 150 and amt3 == 0,
-    f"rounded={amt1} halved={amt2} below-min={amt3}")
-
 # three-dim view
 tv = three_dim_view(valued[0])
 log("L3.10", "three-dim view", tv.win_rate == 0.50 and tv.payout_ratio == 1.50,
     f"win {tv.win_rate:.0%} payout {tv.payout_ratio:.2f} certainty {tv.certainty:.0%}")
 
-# full decision chain
-engine = DecisionEngine()
-pf = Portfolio(5000, 5000)
-adv = engine.evaluate("test", model, odds_normal, pf)
-log("L3.11", "decision engine output", adv.choice == "W" and adv.final_amt > 0,
-    f"bet {adv.choice} {adv.final_amt}")
-
 # =====================================================================
-# L3.5 HedgeCalculator
+# L3.5 hedge feasibility
 # =====================================================================
-print("\n--- L3.5 HedgeCalculator ---")
-from oracle.strategy.hedge_calculator import hedge_split, check_feasible
+print("\n--- L3.5 hedge feasibility ---")
+from oracle.strategy.hedge_strategy import check_feasible
 
 log("L3.12", "hedge feasible", check_feasible(1.54, 3.42) == True)
 log("L3.13", "hedge infeasible", check_feasible(1.20, 1.30) == False)
-
-r = hedge_split(300, 1.54, 3.42, "loss", "draw", "Scotland win")
-# after step-10 rounding both sides aren't strictly equal, but both must be positive and multiples of 10
-log("L3.14", "hedge equal split (step10)",
-    r.profit_if_a > 0 and r.profit_if_b > 0 and r.amount_a % 10 == 0 and r.amount_b % 10 == 0,
-    f"loss {r.amount_a} profit {r.profit_if_a:+d} draw {r.amount_b} profit {r.profit_if_b:+d}")
 
 # =====================================================================
 # L4 LottoNexus

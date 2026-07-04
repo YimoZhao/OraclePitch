@@ -90,9 +90,8 @@ oracle/                      后端·引擎, 包内统一 from oracle.X.Y import
     goal_miner.py            数据加载、球队名标准化、FIFA排名
     mundial_prophet.py       泊松攻防模型、Dixon-Coles、让球盘概率  ★模型
   strategy/
-    stadia_sphinx.py         价值检测、分数凯利、three_dim_view
-    hedge_calculator.py      对冲底层公式(check_feasible)
-    hedge_strategy.py        对冲决策(可行性/选gap/偏主/仓位)      ★大脑
+    stadia_sphinx.py         下注原语: 价值检测/分数凯利/三维/Pinnacle
+    hedge_strategy.py        对冲+单注决策(可行性/选gap/偏主/仓位)  ★大脑
     mirage.py                xG 运气探测器(下注旁路, 不进模型; 旧名 xg_luck)
   scout/                     数据采集层(球探)
     fetch_results.py         下载国际赛果 results.csv

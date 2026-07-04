@@ -30,7 +30,6 @@ from oracle.strategy.stadia_sphinx import (
     OddsInput, detect_value, three_dim_view,
     fractional_kelly, round_bet,
 )
-from oracle.strategy.hedge_calculator import check_feasible
 
 OUTCOMES = ("W", "D", "L")
 FRICTION = 0.05       # floor profit after rounding must be >= 5% of stake (covers friction)
@@ -38,6 +37,11 @@ CERT_MIN = 0.50       # certainty below this -> skip
 # certainty tiers: (threshold, capital fraction) -- more certain = bet more
 STAKE_TIERS = ((0.85, 0.06), (0.70, 0.04), (0.50, 0.02))
 CERT_HIGH = 0.80      # certainty threshold for a bare single when no hedge is feasible
+
+
+def check_feasible(odds_a: float, odds_b: float) -> bool:
+    """Hedge room exists only when 1/odds_a + 1/odds_b < 1  <=>  (o_a-1)(o_b-1) > 1."""
+    return (1 / odds_a + 1 / odds_b) < 1.0
 
 
 @dataclass

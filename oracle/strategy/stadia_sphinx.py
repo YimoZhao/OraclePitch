@@ -1,12 +1,9 @@
 """
-StadiaSphinx — L3 decision engine
-=================================
-Value detection + Kelly + position sizing + Pinnacle sanity check -> final bet advice.
-
-v2 addition:
-  - Pinnacle deviation check: when the model probability deviates too far from
-    Pinnacle's implied probability, discount or refuse the bet (guards against
-    model over-confidence).
+StadiaSphinx — L3 betting primitives
+====================================
+Reusable pieces consumed by hedge_strategy: value detection, fractional Kelly,
+Pinnacle deviation check, three-dimension view, stake rounding.
+(The old single-bet DecisionEngine was superseded by hedge_strategy.decide.)
 """
 
 from __future__ import annotations
@@ -56,32 +53,6 @@ class ValueSignal:
     edge: float
     ev: float
     has_value: bool
-
-
-@dataclass
-class BetAdvice:
-    """Final bet advice."""
-    match: str
-    choice: str | None
-    kelly_frac: float
-    kelly_amt: float
-    final_amt: float
-    reason: str
-    signals: list[ValueSignal]
-    overround: float
-    pin_check: str = ""  # Pinnacle deviation check result
-
-
-@dataclass
-class Portfolio:
-    """Current capital state."""
-    initial: float
-    current: float
-    pending: float = 0.0
-    same_group: bool = False
-
-    def drawdown(self) -> float:
-        return 1.0 - self.current / self.initial
 
 
 # ------------------------------------------------------------------
@@ -206,82 +177,3 @@ BET_STEP = 10.0   # stake step
 def round_bet(amount: float) -> float:
     """Round to step of 10, min 10 (lottery rule)."""
     return max(MIN_BET, round(amount / BET_STEP) * BET_STEP)
-
-
-class PositionManager:
-    """
-    Fractional-Kelly mode (P0):
-    - stake fraction = full Kelly * 1/3 * sample discount (already computed in DecisionEngine)
-    - min stake 10, step 10
-    - same-group halving (avoid double-betting the same group on the same day)
-    - no drawdown cap (5000-yuan entertainment budget, accepts total loss)
-
-    Strategy-layer filters (applied before position sizing):
-    - no positive-EV option -> no bet
-    - team with insufficient sample (=0) -> discount to zero, no bet
-    """
-    GROUP_DISCOUNT = 0.5
-
-    def apply(self, kelly_amt: float, pf: Portfolio) -> tuple[float, str]:
-        if kelly_amt < MIN_BET:
-            return 0.0, f"fractional-Kelly amount below {MIN_BET:.0f} minimum"
-
-        amt = kelly_amt
-
-        if pf.same_group:
-            amt *= self.GROUP_DISCOUNT
-            reason = f"same-group halved -> {round_bet(amt):.0f}"
-        else:
-            reason = "fractional Kelly (1/3)"
-
-        return round_bet(amt), reason
-
-
-# ------------------------------------------------------------------
-# Decision engine (main entry)
-# ------------------------------------------------------------------
-class DecisionEngine:
-    def __init__(self, pm: PositionManager | None = None):
-        self.pm = pm or PositionManager()
-
-    def evaluate(self, match: str, model: dict[str, float],
-                 odds: OddsInput, pf: Portfolio,
-                 pinnacle: dict[str, float] | None = None,
-                 sample_weight: float | None = None) -> BetAdvice:
-        """
-        sample_weight: sample size of the thinner-sampled side (min(sw_home, sw_away)).
-        Pass None to skip the sample discount (backward compat).
-        """
-        signals = detect_value(model, odds)
-        valued = [s for s in signals if s.has_value]
-
-        if not valued:
-            return BetAdvice(match, None, 0, 0, 0,
-                             "no positive-EV option", signals, odds.overround())
-
-        best = max(valued, key=lambda s: s.ev)
-        # fractional Kelly: full Kelly * 1/3 * sample discount
-        f = fractional_kelly(best.model_prob, best.odds, sample_weight)
-        k_amt = f * pf.current
-
-        if f <= 0:
-            return BetAdvice(match, None, 0, 0, 0,
-                             "insufficient sample (no valid matches in window), no bet",
-                             signals, odds.overround())
-
-        # Pinnacle deviation check
-        pin_discount, pin_msg = pinnacle_check(model, pinnacle, best.choice) if pinnacle else (1.0, "")
-        k_amt *= pin_discount
-
-        if k_amt <= 0:
-            return BetAdvice(match, None, f, 0, 0,
-                             pin_msg, signals, odds.overround(), pin_msg)
-
-        final, reason = self.pm.apply(k_amt, pf)
-        if pin_msg:
-            reason = pin_msg + "; " + reason
-
-        return BetAdvice(
-            match, best.choice if final > 0 else None,
-            f, round(k_amt), final, reason, signals, odds.overround(), pin_msg,
-        )
