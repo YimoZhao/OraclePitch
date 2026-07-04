@@ -1,12 +1,13 @@
 """
-xg_overlay.py — 方向2: 世界杯期间用真实 xG 替代进球, 叠加进强度模型能否更准
-==========================================================================
-思路: 进球在小样本(每队3-5场)噪音大; xG 更稳(1-0 但 xG 2.2 的队其实更强)。
-      用 FotMob 抓的 2026 世界杯每场 xG 替换该场"进球"喂进攻防强度计算,
-      世预赛等无 xG 的场次仍用进球。滚动无未来函数预测 2026 世界杯比赛,
-      比 goals基线 vs xG叠加 的 Brier / 命中 (结果仍用真实进球判胜负)。
+xg_overlay.py — Direction 2: replace WC goals with real xG, overlaid into the model
+===================================================================================
+Idea: goals are noisy over small samples (3-5 matches/team); xG is steadier (a team
+that wins 1-0 but with 2.2 xG is really stronger). Replace each 2026 WC match's
+"goals" with FotMob xG when feeding attack/defense strength; qualifiers etc. (no xG)
+keep goals. Roll-predict 2026 WC matches (results still judged by real goals),
+compare goals-baseline vs xG-overlay on Brier / accuracy.
 
-用法: python crucible/xg_overlay.py
+Usage: python crucible/xg_overlay.py
 """
 
 import sys, os, csv, math
@@ -19,11 +20,12 @@ from oracle.core.mundial_prophet import (
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FOTMOB = os.path.join(os.path.dirname(HERE), "data", "wc2026_fotmob.csv")  # 生产数据 data/
+FOTMOB = os.path.join(os.path.dirname(HERE), "data", "wc2026_fotmob.csv")  # production data/
 
 
 def load_xg_map():
-    """按无序队对匹配 (FotMob 日期差1天+中立场主客可能反)。key=frozenset({队A,队B})。"""
+    """Match by unordered team-pair (FotMob dates differ by 1 day; neutral-site home/away may swap).
+    key = frozenset({teamA, teamB})."""
     from datetime import datetime
     m = {}
     for r in csv.DictReader(open(FOTMOB, encoding="utf-8")):
@@ -38,14 +40,14 @@ def load_xg_map():
 
 
 def overlay(allm, xgmap):
-    """把命中 xG 的 2026 世界杯场次的比分换成 xG (无序队对 + 日期容差2天)。"""
+    """Replace goals with xG for matched 2026 WC matches (unordered pair + 2-day tolerance)."""
     out, hit = [], 0
     for m in allm:
         matched = None
         if "World Cup" in m.tournament:
             for d, fh, hx, fa, ax in xgmap.get(frozenset({m.home_team, m.away_team}), []):
                 if abs((d - m.match_date).days) <= 2:
-                    # 按 results.csv 的主客方向对齐 xG
+                    # align xG to results.csv home/away orientation
                     matched = (hx, ax) if fh == m.home_team else (ax, hx)
                     break
         if matched:
@@ -58,7 +60,7 @@ def overlay(allm, xgmap):
 
 
 def eval_games(allm):
-    """2026 世界杯已踢比赛 (真实进球判胜负) + neutral。"""
+    """Played 2026 WC matches (results judged by real goals) + neutral flag."""
     neu = {}
     for r in csv.DictReader(open("data/results.csv", encoding="utf-8")):
         neu[(r["date"], norm(r["home_team"]), norm(r["away_team"]))] = \
@@ -96,24 +98,24 @@ def score(train, games, ranks, ko_only=False):
 
 
 def run():
-    allm = load_matches("data/results.csv")   # 真实进球
+    allm = load_matches("data/results.csv")
     ranks = builtin_ranks()
     xgmap = load_xg_map()
     over, hit = overlay(allm, xgmap)
     games = eval_games(allm)
-    print("=" * 66)
     total_xg = sum(len(v) for v in xgmap.values())
-    print(f"  方向2: xG 叠加 vs 进球基线  (xG覆盖 {hit}/{total_xg} 场匹配上)")
     print("=" * 66)
-    for label, ko in [("全部2026世界杯", False), ("仅淘汰赛(06-28+)", True)]:
+    print(f"  Direction 2: xG overlay vs goals baseline  (xG matched {hit}/{total_xg})")
+    print("=" * 66)
+    for label, ko in [("all 2026 WC", False), ("knockout only (06-28+)", True)]:
         b = score(allm, games, ranks, ko)
         x = score(over, games, ranks, ko)
-        print(f"\n  【{label}】样本 {b['n']} 场")
-        print(f"    {'':10}{'方向命中':>8}{'有胜负命中':>10}{'Brier':>10}")
-        print(f"    进球基线  {b['acc']:>7.0%}{b['dec']:>10.0%}{b['brier']:>10.4f}")
-        print(f"    xG叠加    {x['acc']:>7.0%}{x['dec']:>10.0%}{x['brier']:>10.4f}"
+        print(f"\n  [{label}] sample {b['n']}")
+        print(f"    {'':10}{'dir hit':>8}{'decisive':>10}{'Brier':>10}")
+        print(f"    goals base{b['acc']:>7.0%}{b['dec']:>10.0%}{b['brier']:>10.4f}")
+        print(f"    xG overlay{x['acc']:>7.0%}{x['dec']:>10.0%}{x['brier']:>10.4f}"
               f"   (dBrier {x['brier']-b['brier']:+.4f})")
-    print("\n  看点: xG叠加的 Brier 变小 = 用xG替进球更准, 值得进生产。")
+    print("\n  watch: xG-overlay Brier down = xG-for-goals is more accurate, worth shipping.")
 
 
 if __name__ == "__main__":

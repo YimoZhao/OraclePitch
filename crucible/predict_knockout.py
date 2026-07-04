@@ -1,15 +1,16 @@
 """
-predict_knockout.py — 预测晋级32强 vs 实际, 比差几支队 (不涉及下注)
-=====================================================================
-数据源: L1 results.csv (martj42 国际赛果, 含完整小组赛)。
-流程:
-  1. 从完整小组赛反推 12 个小组 (每组4队互相都踢过 = 4-clique)
-  2. 实际32强: 真实积分 → 每组前2 + 8个最佳第三 (2026规则)
-  3. 预测32强(模型期望积分):
-       A 冻结 — 全程用开赛前数据算一次模型
-       B 滚动 — 每场用当时最新数据重算 (无未来函数)
-  4. 预测 vs 实际, 数差几支队
-用法: python predict_knockout.py
+predict_knockout.py — predict the Round-of-32 advancers vs actual (no betting)
+=============================================================================
+Data source: L1 results.csv (martj42 international results, full group stage).
+Flow:
+  1. reconstruct the 12 groups from the full group stage (each group = 4 teams
+     that all played each other = a 4-clique)
+  2. actual R32: real points -> top 2 per group + 8 best thirds (2026 rule)
+  3. predicted R32 (model expected points):
+       A frozen  — one model from pre-tournament data
+       B rolling — recompute per match from latest data (no look-ahead)
+  4. predicted vs actual, count how many teams differ
+Usage: python crucible/predict_knockout.py
 """
 
 import sys, os
@@ -18,7 +19,7 @@ from collections import defaultdict
 from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from oracle.core.goal_miner import load_matches, builtin_ranks, cn
+from oracle.core.goal_miner import load_matches, builtin_ranks
 from oracle.core.mundial_prophet import StrengthCalculator, PoissonPredictor, h2h_adjustment, TeamStrength
 
 START = date(2026, 6, 11)
@@ -34,7 +35,7 @@ def predict(calc, pe, home, away, hist):
 
 
 def find_groups(adj, teams):
-    """12组 = 12个4-clique (4队两两都踢过)。"""
+    """12 groups = 12 four-cliques (4 teams that all played each other)."""
     used, groups = set(), []
     for t in teams:
         if t in used:
@@ -49,7 +50,7 @@ def find_groups(adj, teams):
 
 
 def advancers(groups, rank_group):
-    """每组前2 + 8个最佳第三。rank_group(g)->(有序队列, key字典)。"""
+    """Top 2 per group + 8 best thirds. rank_group(g) -> (ordered list, key dict)."""
     adv, thirds = set(), []
     for g in groups:
         order, key = rank_group(g)
@@ -70,11 +71,11 @@ def run():
         adj[x.home_team].add(x.away_team); adj[x.away_team].add(x.home_team)
     teams = sorted(adj)
     groups = find_groups(adj, teams)
-    print(f"反推出 {len(groups)} 个小组:")
+    print(f"reconstructed {len(groups)} groups:")
     for i, g in enumerate(groups):
-        print(f"  {chr(65+i)}组: {' '.join(cn(t) for t in g)}")
+        print(f"  Group {chr(65+i)}: {' '.join(g)}")
     if len(groups) != 12:
-        print("⚠ 小组数≠12, 数据可能仍不完整"); return
+        print("WARN: groups != 12, data may still be incomplete"); return
 
     in_group = {}
     for i, g in enumerate(groups):
@@ -82,7 +83,7 @@ def run():
             in_group[t] = i
     gmatches = [x for x in wc if in_group.get(x.home_team) == in_group.get(x.away_team)]
 
-    # ── 实际积分排名 ──
+    # ── actual points ranking ──
     def actual_rank(g):
         pts = defaultdict(int); gd = defaultdict(int); gf = defaultdict(int)
         for x in gmatches:
@@ -95,7 +96,7 @@ def run():
         key = {t: (pts[t], gd[t], gf[t]) for t in g}
         return sorted(g, key=lambda t: key[t], reverse=True), key
 
-    # ── 模型期望积分排名 (calc_fn(match)->calc, hist_fn(match)->hist) ──
+    # ── model expected-points ranking (calc_fn(match)->calc, hist_fn(match)->hist) ──
     def model_rank(g, calc_fn, hist_fn):
         ep = defaultdict(float); egd = defaultdict(float)
         for x in gmatches:
@@ -110,12 +111,12 @@ def run():
 
     actual32, _ = advancers(groups, actual_rank)
 
-    # A 冻结
+    # A frozen
     pre = [x for x in m if x.match_date < START]
     calc_frozen = StrengthCalculator(pre, ranks, ref_date=START)
     pred_A, _ = advancers(groups, lambda g: model_rank(g, lambda x: calc_frozen, lambda x: pre))
 
-    # B 滚动 (每场用赛前数据重算, 缓存按日期)
+    # B rolling (recompute per match from pre-match data, cached by date)
     cache = {}
     def roll_calc(x):
         d = x.match_date
@@ -127,19 +128,19 @@ def run():
         return cache[x.match_date][1]
     pred_B, _ = advancers(groups, lambda g: model_rank(g, roll_calc, roll_hist))
 
-    # ── 对比 ──
+    # ── compare ──
     def compare(name, pred):
-        missed = actual32 - pred       # 实际晋级但没预测到
-        extra = pred - actual32        # 预测晋级但实际没出线
+        missed = actual32 - pred       # advanced but not predicted
+        extra = pred - actual32        # predicted but didn't advance
         hit = len(actual32 & pred)
-        print(f"\n  {name}: 命中 {hit}/32  (差 {len(missed)} 支)")
-        print(f"    漏判(实际出线没算到): {' '.join(cn(t) for t in sorted(missed)) or '无'}")
-        print(f"    错判(算出线实际没出): {' '.join(cn(t) for t in sorted(extra)) or '无'}")
+        print(f"\n  {name}: hit {hit}/32  (off by {len(missed)})")
+        print(f"    missed (advanced, not predicted): {' '.join(sorted(missed)) or 'none'}")
+        print(f"    wrong  (predicted, didn't advance): {' '.join(sorted(extra)) or 'none'}")
 
-    print(f"\n实际晋级32强: {' '.join(cn(t) for t in sorted(actual32))}")
+    print(f"\nactual R32 advancers: {' '.join(sorted(actual32))}")
     print("=" * 70)
-    compare("A 冻结(开赛前数据)", pred_A)
-    compare("B 滚动(每场更新)", pred_B)
+    compare("A frozen (pre-tournament)", pred_A)
+    compare("B rolling (per-match update)", pred_B)
     print("=" * 70)
 
 

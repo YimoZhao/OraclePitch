@@ -1,7 +1,7 @@
 """
-LottoNexus — L4 投注记录层
+LottoNexus — L4 bet-record layer
 ================================
-CSV 存储每一笔投注的完整信息, 支持追加、结算、读取。
+CSV storage of every bet's full detail; supports append, settle, load.
 """
 
 from __future__ import annotations
@@ -26,15 +26,15 @@ class BetRecord:
     odds_w: float = 0.0
     odds_d: float = 0.0
     odds_l: float = 0.0
-    handicap: int = 0           # 让球数, 0=不让球
+    handicap: int = 0           # handicap goals, 0 = none
     choice: str = ""            # W/D/L/SKIP
     amount: float = 0.0
     kelly_amt: float = 0.0
-    override: str = "否"
-    h2h_note: str = ""          # H2H 修正说明 (v2.3新增)
-    certainty: float = 0.0      # 确定性: 模型与市场一致程度 (v2.3新增)
-    payout_ratio: float = 0.0   # 盈亏比: 赔率-1 (v2.3新增)
-    hedge_note: str = ""        # 对冲分配说明, 若使用对冲 (v2.3新增)
+    override: str = "No"
+    h2h_note: str = ""          # H2H adjustment note (v2.3)
+    certainty: float = 0.0      # certainty: model-vs-market agreement (v2.3)
+    payout_ratio: float = 0.0   # payout ratio: odds - 1 (v2.3)
+    hedge_note: str = ""        # hedge allocation note, if hedged (v2.3)
     result: str = ""
     payout: float = 0.0
     profit: float = 0.0

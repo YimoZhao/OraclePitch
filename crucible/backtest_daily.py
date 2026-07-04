@@ -1,20 +1,21 @@
 """
-backtest_daily.py — 实战策略滚动回测 (供每日实时复盘)
-=========================================================
-用「目前为止抓到的全部体彩终盘赔率(直接盘+让球盘) + 真实比分」滚动回测,
-每天抓完新数据直接重跑, 看策略到此为止的真实表现。
+backtest_daily.py — live-strategy rolling backtest (for daily real-time review)
+==============================================================================
+Rolling backtest over "all closing CSLC odds scraped so far (straight + handicap)
++ actual scores". Re-run after each fresh scrape to see the strategy's real
+performance to date.
 
-严格无未来函数 (no look-ahead):
-  每场只用 match_date 之前的历史比赛重算攻防模型, H2H 也只看开赛前历史。
+Strict no look-ahead:
+  each match recomputes strength only from history before match_date; H2H too.
 
-策略 = 对冲思维 + 三核心 + 分数凯利 (见 hedge_strategy.py):
-  胜率 / 盈亏比 / 确定性 决定单注 or 对冲 or 不投; 凯利定下注额;
-  让球盘只是工具, 用来把"缝"压到低概率结果。
+Strategy = hedge + three-core + fractional Kelly (see hedge_strategy.py):
+  win-rate / payout / certainty decide single vs hedge vs skip; Kelly sets the stake;
+  the handicap line is just a tool to push the "gap" onto a low-probability outcome.
 
-关注指标: 净盈亏 / 最终结余 / ROI / 最大回撤 / 最大连续失败次数。
+Metrics: net P&L / final balance / ROI / max drawdown / max consecutive losses.
 
-用法: python backtest_daily.py
-输出: 控制台 + test_output/backtest_daily.txt + .json
+Usage: python crucible/backtest_daily.py
+Output: console + test_output/backtest_daily.txt + .json
 """
 
 import csv, os, sys, json, time, subprocess
@@ -29,38 +30,39 @@ from oracle.core.mundial_prophet import (
 )
 from oracle.strategy.hedge_strategy import decide, result_for_handicap
 
-# ── 配置 ────────────────────────────────────────────────────
+# ── config ──────────────────────────────────────────────────
 CSLC_CSV = "data/cslc_history.csv"
 RESULTS_CSV = "data/results.csv"
 OUT = "test_output"
 INIT_CAPITAL = 5000.0
 
-CN = {"W": "胜", "D": "平", "L": "负"}
-HCN = {"W": "让胜", "D": "让平", "L": "让负"}
+CN = {"W": "W", "D": "D", "L": "L"}
+HCN = {"W": "HW", "D": "HD", "L": "HL"}   # handicap-adjusted
 os.makedirs(OUT, exist_ok=True)
 
 
-# ── 数据刷新: 写死进回测, 过期自动增量重抓 ──────────────────
+# ── data refresh: baked into the backtest, auto re-scrape when stale ──────────
 def ensure_fresh_cslc(max_age_hours=3.0):
-    """回测前确保体彩历史赔率新鲜。超过 max_age_hours 就跑抓取脚本增量更新。
-    传 --no-refresh 跳过 (快速迭代用)。"""
+    """Ensure the CSLC history is fresh before backtesting. If older than
+    max_age_hours, run the scraper for an incremental update. Pass --no-refresh
+    to skip (fast iteration)."""
     if "--no-refresh" in sys.argv:
-        print("[数据] --no-refresh, 跳过抓取")
+        print("[data] --no-refresh, skipping scrape")
         return
     if os.path.exists(CSLC_CSV):
         age_h = (time.time() - os.path.getmtime(CSLC_CSV)) / 3600
         if age_h < max_age_hours:
-            print(f"[数据] 体彩赔率 {age_h:.1f}h 前更新, 无需重抓")
+            print(f"[data] CSLC odds updated {age_h:.1f}h ago, no re-scrape")
             return
-    print("[数据] 体彩赔率过期, 运行 fetch_cslc_history.py 增量抓取...")
+    print("[data] CSLC odds stale, running fetch_cslc_history.py (incremental)...")
     try:
         subprocess.run([sys.executable, "oracle/io/fetch_cslc_history.py"],
                        check=True, cwd=os.path.dirname(os.path.abspath(__file__)))
     except Exception as e:
-        print(f"[数据] 抓取失败({e}), 用现有数据继续")
+        print(f"[data] scrape failed ({e}), continuing with existing data")
 
 
-# ── 数据: 每场终盘直接盘 + 让球盘 + 真实比分 ────────────────
+# ── data: per-match closing straight + handicap lines + actual score ────────
 def load_cslc_closing(path=CSLC_CSV):
     rows = list(csv.DictReader(open(path, encoding="utf-8")))
     spf = defaultdict(list)
@@ -81,7 +83,7 @@ def load_cslc_closing(path=CSLC_CSV):
         hs, as_ = int(score.split(":")[0]), int(score.split(":")[1])
         result = "W" if hs > as_ else ("D" if hs == as_ else "L")
 
-        # 该场所有让球线 (各取终盘)
+        # all handicap lines for this match (closing quote each)
         hspf_lines = []
         for (k2, hc), hrl in hspf.items():
             if k2 != key:
@@ -101,13 +103,13 @@ def load_cslc_closing(path=CSLC_CSV):
     return games
 
 
-# ── 单场: 无未来函数地算模型预测 ────────────────────────────
+# ── per match: no-look-ahead model prediction ──────────────────────────────
 def rolling_predict(all_matches, ranks, pred_engine, home, away, match_date):
-    past = [m for m in all_matches if m.match_date < match_date]  # 严禁偷看
+    past = [m for m in all_matches if m.match_date < match_date]  # no peeking
     calc = StrengthCalculator(past, ranks, ref_date=match_date)
     hs = calc.compute(home)
     aws = calc.compute(away)
-    hm, am, _ = h2h_adjustment(home, away, past)  # H2H 也只看开赛前
+    hm, am, _ = h2h_adjustment(home, away, past)  # H2H also pre-match only
     if hm != 1.0 or am != 1.0:
         hs = TeamStrength(home, hs.attack * hm, hs.defense, hs.sample_weight)
         aws = TeamStrength(away, aws.attack * am, aws.defense, aws.sample_weight)
@@ -115,32 +117,32 @@ def rolling_predict(all_matches, ranks, pred_engine, home, away, match_date):
     return pred, min(hs.sample_weight, aws.sample_weight)
 
 
-# ── 单场: 按决策结算盈亏 ────────────────────────────────────
+# ── per match: settle P&L from the decision ─────────────────────────────────
 def settle(dec, g):
-    """返回 (stake, pnl, 说明)。stake=0 表示未投注。"""
+    """Return (stake, pnl, note). stake=0 means no bet."""
     if dec.action == "skip":
-        return 0.0, 0.0, "不投"
+        return 0.0, 0.0, "skip"
 
     if dec.action == "single":
         o = dec.odds_single
         pnl = dec.total * (o - 1) if dec.choice == g["result"] else -dec.total
-        return dec.total, pnl, f"单{CN[dec.choice]}"
+        return dec.total, pnl, f"single {CN[dec.choice]}"
 
-    # hedge: 用让球后实际结果判定主/保/缝
+    # hedge: use post-handicap result to judge main/insure/gap
     res_hc = result_for_handicap(g["home_score"], g["away_score"], dec.handicap)
     if res_hc == dec.main:
         pnl = dec.main_amt * dec.odds_main - dec.total
     elif res_hc == dec.insure:
         pnl = dec.insure_amt * dec.odds_insure - dec.total
-    else:  # 缝命中, 全亏
+    else:  # gap hits, full loss
         pnl = -dec.total
     tag = HCN if dec.handicap != 0 else CN
     return dec.total, pnl, f"{tag[dec.main]}+{tag[dec.insure]}"
 
 
-# ── 主回测 ──────────────────────────────────────────────────
+# ── main backtest ───────────────────────────────────────────────────────────
 def run():
-    ensure_fresh_cslc()   # 写死: 回测前自动刷新体彩数据
+    ensure_fresh_cslc()   # baked in: refresh CSLC data before backtest
     all_matches = load_matches(RESULTS_CSV)
     ranks = builtin_ranks()
     pred_engine = PoissonPredictor()
@@ -154,12 +156,12 @@ def run():
         f.write(line + "\n")
 
     w("=" * 116)
-    w("  OraclePitch 实战策略滚动回测 (无未来函数 | 对冲思维 + 三核心 + 分数凯利)")
-    w(f"  {len(games)}场 | 初始 {INIT_CAPITAL:.0f}元 | 数据: {CSLC_CSV} 直接盘+让球盘终盘")
+    w("  OraclePitch live-strategy rolling backtest (no look-ahead | hedge + three-core + fractional Kelly)")
+    w(f"  {len(games)} matches | init {INIT_CAPITAL:.0f} | data: {CSLC_CSV} closing straight+handicap")
     w("=" * 116)
     w()
-    w(f'{"#":>2} {"日期":<11} {"对阵":<16} {"分":>5} {"模型":>10} '
-      f'{"下注":<12} {"额":>5} {"盈亏":>7} {"结余":>7} {"连败":>3}  {"依据":<38}')
+    w(f'{"#":>2} {"date":<11} {"match":<16} {"sc":>5} {"model":>10} '
+      f'{"bet":<12} {"amt":>5} {"pnl":>7} {"bal":>7} {"L#":>3}  {"basis":<38}')
     w("-" * 116)
 
     cap = peak = INIT_CAPITAL
@@ -197,7 +199,7 @@ def run():
         max_dd = max(max_dd, (peak - cap) / peak)
 
         hit = "✓" if model_pick == result else "✗"
-        label = f"{cn(home)}vs{cn(away)}"[:14]
+        label = f"{home}vs{away}"[:14]
         model_s = f"{CN[model_pick]}{mp[model_pick]:.0%}({hit})"
         streak_s = str(cur_streak) if (stake > 0 and pnl < 0) else ""
         w(f'{idx+1:>2} {g["date"]}  {label:<14} {g["score"]:>5} {model_s:>11} '
@@ -211,7 +213,7 @@ def run():
             "balance": round(cap, 1), "brier": round(brier_score(mp, result), 4),
         })
 
-    # ── 汇总 ────────────────────────────────────────────────
+    # ── summary ─────────────────────────────────────────────
     n = len(games)
     pnl_total = cap - INIT_CAPITAL
     draws = [l for l in log if l["result"] == "D"]
@@ -220,23 +222,23 @@ def run():
 
     w()
     w("=" * 116)
-    w("  汇总")
+    w("  Summary")
     w("=" * 116)
-    w(f"\n  总场次 {n} | 方向准确率 {correct}/{n}={correct/n:.0%} | Brier {total_bs/n:.4f}"
-      f" ({'优于随机' if total_bs/n < 0.33 else '劣于随机'})")
-    w(f"  平局场次 {len(draws)}/{n} = {len(draws)/n:.0%}")
+    w(f"\n  matches {n} | dir acc {correct}/{n}={correct/n:.0%} | Brier {total_bs/n:.4f}"
+      f" ({'better than random' if total_bs/n < 0.33 else 'worse than random'})")
+    w(f"  draws {len(draws)}/{n} = {len(draws)/n:.0%}")
     w()
-    w(f"  投注场次:        {bets} 场  (对冲{len(hedged)} / 单注{len(singles)} / 不投{n-bets})")
+    w(f"  bets:              {bets}  (hedge {len(hedged)} / single {len(singles)} / skip {n-bets})")
     if bets:
-        w(f"  命中场次:        {wins} 场 ({wins/bets:.0%})")
-    w(f"  净盈亏:          {pnl_total:+.0f} 元")
-    w(f"  最终结余:        {cap:.0f} 元")
-    w(f"  总ROI:           {pnl_total/INIT_CAPITAL:+.1%}")
-    w(f"  ★ 最大回撤:      {max_dd:.1%}")
-    w(f"  ★ 最大连续失败:  {max_streak} 次")
+        w(f"  wins:              {wins} ({wins/bets:.0%})")
+    w(f"  net P&L:           {pnl_total:+.0f}")
+    w(f"  final balance:     {cap:.0f}")
+    w(f"  total ROI:         {pnl_total/INIT_CAPITAL:+.1%}")
+    w(f"  * max drawdown:    {max_dd:.1%}")
+    w(f"  * max consec losses: {max_streak}")
     w()
-    w(f"  对冲 {len(hedged)}场 盈亏{sum(l['pnl'] for l in hedged):+.0f}元"
-      f" | 单注 {len(singles)}场 盈亏{sum(l['pnl'] for l in singles):+.0f}元")
+    w(f"  hedge {len(hedged)} P&L {sum(l['pnl'] for l in hedged):+.0f}"
+      f" | single {len(singles)} P&L {sum(l['pnl'] for l in singles):+.0f}")
     w()
     w("=" * 116)
     f.close()
@@ -253,7 +255,7 @@ def run():
             "matches": log,
         }, jf, ensure_ascii=False, indent=2)
 
-    print(f"\n结果已保存: {out_path}")
+    print(f"\nResult saved: {out_path}")
 
 
 if __name__ == "__main__":

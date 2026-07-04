@@ -1,23 +1,25 @@
 """
-xg_luck.py — xG 运气探测器 (下注定性交叉验证, 不进强度模型)
-================================================================
-研究结论 (crucible/xg_pooled.py): xG 叠加进 24 个月强度模型不提升、不泛化,
-所以 xG **不进 mundial_prophet 的 λ 计算**。但 xG 能照出哪些队近期战绩靠
-终结运气刷高/被低估 —— 用于 matchday 下注时的"运气警示"。
+xg_luck.py — xG luck detector (betting cross-check, NOT a model input)
+=====================================================================
+Research finding (crucible/xg_pooled.py): overlaying xG into the 24-month
+strength model does not help and does not generalize, so xG stays OUT of the
+mundial_prophet lambda computation. But xG does reveal which teams' recent
+results are inflated (or deflated) by finishing luck — surfaced as a "luck
+warning" in matchday.
 
-数据: data/wc2026_fotmob.csv (oracle/io/fetch_fotmob.py 抓的 FotMob 真实 xG)。
-用法: from oracle.strategy.xg_luck import luck_note
-      note = luck_note("Mexico", "England")   # 极端outlier才返回提示, 否则空串
+Data: data/wc2026_fotmob.csv (real xG scraped by oracle/io/fetch_fotmob.py).
+Usage: from oracle.strategy.xg_luck import luck_note
+       note = luck_note("Mexico", "England")   # non-empty only for extreme outliers
 """
 
 import csv, os
 from collections import defaultdict
 
-from oracle.core.goal_miner import norm, cn
+from oracle.core.goal_miner import norm
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 XG_CSV = os.path.join(_ROOT, "data", "wc2026_fotmob.csv")
-THRESH = 1.5   # 累计 |进球-xG| 超过此值才算"极端运气", 才提示
+THRESH = 1.5   # flag only when cumulative |goals - xG| exceeds this ("lucky/inflated")
 _CACHE = None
 
 
@@ -38,7 +40,7 @@ def _load():
 
 
 def team_luck(team):
-    """某队本届累计 进球/xG/差值/场次; 无数据返回 None。"""
+    """Team's cumulative goals/xG/diff/matches this WC; None if no data."""
     global _CACHE
     if _CACHE is None:
         _CACHE = _load()
@@ -50,11 +52,12 @@ def team_luck(team):
 
 
 def luck_note(home, away):
-    """两队里有极端运气 outlier 才返回一行警示, 否则空串。"""
+    """One-line warning if either team is an extreme luck outlier; else empty string."""
     notes = []
     for t in (home, away):
         l = team_luck(t)
         if l and abs(l["diff"]) >= THRESH:
-            tag = "战绩虚高(终结运气),或被高估" if l["diff"] > 0 else "浪费机会,或被低估"
-            notes.append(f"{cn(norm(t))} 进{l['goals']:.0f}/xG{l['xg']:.1f}({l['diff']:+.1f}) {tag}")
-    return "  ⚠ xG运气: " + " | ".join(notes) if notes else ""
+            tag = "results inflated (finishing luck), may be over-rated" if l["diff"] > 0 \
+                else "wasted chances, may be under-rated"
+            notes.append(f"{norm(t)} scored {l['goals']:.0f} vs xG {l['xg']:.1f} ({l['diff']:+.1f}) {tag}")
+    return "  WARN xG luck: " + " | ".join(notes) if notes else ""

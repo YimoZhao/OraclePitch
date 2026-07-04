@@ -1,11 +1,12 @@
 """
-xg_pooled.py — 方向2 收尾: 三届合池, 定向截断运气(cap)全曲线扫描
-====================================================================
-把 2018/2022(StatsBomb) + 2026(FotMob) 的世界杯 xG 一起叠进完整24个月模型,
-对每场做 effective = xG + clip(进球-xG, ±cap), 滚动无未来函数预测,
-扫描整条 cap 曲线, 并按每届分开报 —— 验证"定向排运气"是不是真增强、最优cap稳不稳。
+xg_pooled.py — Direction 2 finale: 3 tournaments pooled, full targeted-luck-cap sweep
+=====================================================================================
+Overlay 2018/2022 (StatsBomb) + 2026 (FotMob) WC xG into the full 24-month model;
+for each match use effective = xG + clip(goals - xG, +/-cap), roll-predict with no
+look-ahead, sweep the whole cap curve, and report per tournament — to test whether
+"targeted de-luck" truly helps and whether the optimal cap is stable.
 
-用法: python crucible/xg_pooled.py
+Usage: python crucible/xg_pooled.py
 """
 
 import sys, os, csv
@@ -19,7 +20,7 @@ from oracle.core.mundial_prophet import (
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SB = os.path.join(HERE, "data", "statsbomb_wc.csv")
-FM = os.path.join(os.path.dirname(HERE), "data", "wc2026_fotmob.csv")  # 生产数据 data/
+FM = os.path.join(os.path.dirname(HERE), "data", "wc2026_fotmob.csv")  # production data/
 WINDOWS = {"2018": (date(2018, 6, 1), date(2018, 7, 20)),
            "2022": (date(2022, 11, 1), date(2022, 12, 20)),
            "2026": (date(2026, 6, 1), date(2026, 7, 20))}
@@ -101,9 +102,9 @@ def run():
     pooled = [m for ms in byyear.values() for m in ms]
     _, cov = capped_overlay(allm, xgmap, 1.0)
     print("=" * 72)
-    print(f"  三届合池 定向截断运气 cap 扫描  (xG叠加命中 {cov} 场)")
+    print(f"  3-tournament pooled, targeted-luck-cap sweep  (xG overlay matched {cov} matches)")
     print("=" * 72)
-    hdr = "  cap        " + "".join(f"{y+'('+str(len(byyear[y]))+')':>13}" for y in sorted(byyear)) + f"{'合池('+str(len(pooled))+')':>14}"
+    hdr = "  cap        " + "".join(f"{y+'('+str(len(byyear[y]))+')':>13}" for y in sorted(byyear)) + f"{'pool('+str(len(pooled))+')':>14}"
     print(hdr)
     base = {}
     for cap in CAPS:
@@ -115,14 +116,11 @@ def run():
             cells.append(b)
         pb, _ = score(train, pooled, ranks)
         base.setdefault("pool", pb if cap == 999 else base.get("pool"))
-        lab = "inf(进球)" if cap == 999 else ("0(纯xG)" if cap == 0 else str(cap))
+        lab = "inf(goals)" if cap == 999 else ("0(pure xG)" if cap == 0 else str(cap))
         row = f"  {lab:<10}" + "".join(f"{c:>13.4f}" for c in cells) + f"{pb:>14.4f}"
-        if cap == 999:
-            b0 = cells + [pb]
-        else:
-            dp = pb - (base['pool'] if isinstance(base.get('pool'), float) else pb)
         print(row)
-    print("\n  基线=inf(纯进球)。合池某cap的Brier < 基线 = 定向排运气真增强(且跨届稳)。")
+    print("\n  baseline = inf (pure goals). a pooled cap with Brier < baseline = targeted de-luck")
+    print("  genuinely helps (and is cross-tournament stable).")
 
 
 if __name__ == "__main__":

@@ -1,12 +1,12 @@
 """
-GoalMiner — L1 数据采集层
-================================
-加载和清洗比赛数据、FIFA 排名、球队名标准化。
+GoalMiner — L1 data layer
+=========================
+Load/clean match data and FIFA ranks; normalize team names.
 
-数据源:
-  - Kaggle martj42 国际比赛 CSV (results.csv)
-  - FIFA 排名 (内置 / 外部 CSV)
-  - Polymarket API (可选)
+Sources:
+  - martj42 international results CSV (results.csv)
+  - FIFA ranking (built-in or external CSV)
+  - Polymarket API (optional)
 """
 
 from __future__ import annotations
@@ -47,10 +47,12 @@ TEAM_CN = {
 
 
 def norm(name: str) -> str:
+    """Canonical team name (resolve aliases)."""
     return TEAM_ALIAS.get(name.strip(), name.strip())
 
 
 def cn(name: str) -> str:
+    """English -> Chinese team name (for display/localized output)."""
     return TEAM_CN.get(name, name)
 
 
@@ -82,7 +84,7 @@ def load_ranks(path: str) -> dict[str, int]:
 
 
 def builtin_ranks() -> dict[str, int]:
-    """内置 2026 世界杯 48 队 FIFA 排名近似值"""
+    """Built-in approximate FIFA ranks for the 48 teams of the 2026 World Cup."""
     return {
         "Argentina": 1, "Spain": 2, "France": 3, "England": 4, "Brazil": 5,
         "Portugal": 6, "Netherlands": 7, "Belgium": 8, "Germany": 10,
@@ -101,7 +103,7 @@ def builtin_ranks() -> dict[str, int]:
 
 
 def fetch_polymarket(slug: str, timeout: int = 10) -> dict | None:
-    """拉取 Polymarket 市场情绪 (可选, 失败不阻塞主流程)"""
+    """Fetch Polymarket sentiment (optional; failures don't block the pipeline)."""
     try:
         req = urllib.request.Request(
             f"https://gamma-api.polymarket.com/markets?slug={slug}",

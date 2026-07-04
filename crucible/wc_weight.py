@@ -1,15 +1,16 @@
 """
-wc_weight.py — 方向1: 世界杯比赛该不该额外加权
-=================================================
-现状: 权重只按时间衰减, 世界杯正赛 = 同期世预赛 = 1.0。
-假设: 世界杯对抗强度/投入更高, 更能反映真实实力, 也许该 >1。
-风险: 每队世界杯才 3-5 场, 超权会放大小样本运气。
+wc_weight.py — Direction 1: should World Cup matches be weighted extra?
+======================================================================
+Now: weight is time-decay only, so a WC final match = a same-era qualifier = 1.0.
+Hypothesis: WC intensity/effort is higher and more representative, maybe deserves >1.
+Risk: each team has only 3-5 WC matches; over-weighting amplifies small-sample luck.
 
-方法: 给"世界杯正赛"比赛的衰减权重乘一个 WC_MULT (世预赛/其他不动),
-      扫描 1.0 / 1.25 / 1.5 / 2.0, 在 2026 世界杯已踢比赛上滚动预测比 Brier/命中。
-      先小后大 —— 若 1.25/1.5 没区别, 再看 2.0 是否过拟合。
+Method: multiply the decay weight of "WC finals" matches by WC_MULT (qualifiers/others
+        unchanged); sweep 1.0 / 1.25 / 1.5 / 2.0, roll-predict the played 2026 WC
+        matches, compare Brier/accuracy. Small first — if 1.25/1.5 don't move, check
+        whether 2.0 overfits.
 
-用法: python crucible/wc_weight.py
+Usage: python crucible/wc_weight.py
 """
 
 import sys, os, csv, math
@@ -82,19 +83,19 @@ def run():
     allm = load_matches("data/results.csv")
     ranks = builtin_ranks()
     print("=" * 68)
-    print("  方向1: 世界杯正赛额外权重扫描  (2026世界杯已踢比赛滚动预测)")
+    print("  Direction 1: WC-final extra-weight sweep  (rolling on played 2026 WC matches)")
     print("=" * 68)
-    print(f"  {'WC权重':<10}{'方向命中':>8}{'有胜负命中':>10}{'Brier':>10}{'LogLoss':>9}")
-    print("  " + "-" * 55)
+    print(f"  {'WC weight':<10}{'dir hit':>8}{'decisive hit':>13}{'Brier':>10}{'LogLoss':>9}")
+    print("  " + "-" * 58)
     base = None
     for w in WEIGHTS:
         r = evaluate(allm, ranks, w)
         if base is None: base = r
         dbr = r["brier"] - base["brier"]
         tag = "" if w == 1.0 else f"  (Brier {'+' if dbr>=0 else ''}{dbr:.4f})"
-        print(f"  {w:<10}{r['acc']:>7.0%}{r['dec_acc']:>10.0%}{r['brier']:>10.4f}{r['logloss']:>9.4f}{tag}")
-    print(f"\n  样本: {base['n']} 场。基准 WC权重=1.0。")
-    print("  看点: Brier 变小=世界杯超权有用; 变大=放大小样本噪音, 别加。")
+        print(f"  {w:<10}{r['acc']:>7.0%}{r['dec_acc']:>13.0%}{r['brier']:>10.4f}{r['logloss']:>9.4f}{tag}")
+    print(f"\n  sample: {base['n']} matches. baseline WC weight = 1.0.")
+    print("  watch: Brier down = WC over-weight helps; up = amplifies small-sample noise, don't add.")
 
 
 if __name__ == "__main__":

@@ -1,16 +1,17 @@
 """
-compare_xg.py — λ 底座对决: 进球 vs xG vs 射门 vs 射正
-========================================================
-问题: 估计球队攻防强度时, 用哪个"输入"预测胜平负最准?
-数据: data/statsbomb_wc.csv (StatsBomb 2018+2022 世界杯, 含 xG)
+compare_xg.py — lambda-base bake-off: goals vs xG vs shots vs shots-on-target
+=============================================================================
+Question: when estimating team attack/defense, which "input" predicts W/D/L best?
+Data: crucible/data/statsbomb_wc.csv (StatsBomb 2018+2022 WC, with xG)
 
-方法 (公平 + 无未来函数):
-  每届内部 leave-one-out —— 预测某场时, 两队的攻防只用它们在该届
-  「其他场次」的数据估, 绝不含本场。
-  4 个候选底座各跑一遍, 全部换算到"进球单位"后用同一套 Poisson+Dixon-Coles。
-  2018 / 2022 两届独立报告 → 看结论是否跨届一致(泛化)。
+Method (fair + no look-ahead):
+  leave-one-out within each tournament — to predict a match, each team's strength
+  uses only its OTHER matches that tournament, never the match itself.
+  Each candidate base runs once, all converted to "goal units" through the same
+  Poisson + Dixon-Coles. 2018 / 2022 reported separately -> check cross-tournament
+  consistency (generalization).
 
-用法: python compare_xg.py
+Usage: python crucible/compare_xg.py
 """
 
 import csv, math, os
@@ -19,12 +20,12 @@ from collections import defaultdict
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "statsbomb_wc.csv")
 RHO = -0.13
 RUNS = [
-    (["score"], "进球(现状)"),
+    (["score"], "goals (current)"),
     (["xg"], "xG"),
-    (["shots"], "射门"),
-    (["sot"], "射正"),
-    (["xg", "shots"], "xG+射门"),
-    (["xg", "shots", "sot"], "多特征B(xG+射门+射正)"),
+    (["shots"], "shots"),
+    (["sot"], "sot"),
+    (["xg", "shots"], "xG+shots"),
+    (["xg", "shots", "sot"], "multi-B (xG+shots+sot)"),
 ]
 
 
@@ -63,9 +64,9 @@ def poisson_wdl(lh, la, rho=RHO, M=8):
 
 
 def evaluate(matches, bases):
-    """leave-one-out: 用两队在其他场的 bases 估强度(多底座取平均), 预测胜平负。
-    bases 为单元素=单底座; 多元素=多特征(各底座相对强度求平均)。"""
-    team = defaultdict(lambda: defaultdict(list))  # team -> base -> [(id, 产出, 被产出)]
+    """leave-one-out: estimate strength from each team's OTHER matches (avg across
+    bases), predict W/D/L. bases single = one base; multiple = multi-feature (avg)."""
+    team = defaultdict(lambda: defaultdict(list))  # team -> base -> [(id, produced, conceded)]
     base_avg = {}
     for base in bases:
         sk, ck = f"home_{base}", f"away_{base}"
@@ -108,18 +109,18 @@ def evaluate(matches, bases):
 def run():
     data = load()
     print("=" * 60)
-    print("  λ 底座对决: 哪个输入预测胜平负最准 (leave-one-out)")
+    print("  lambda-base bake-off: which input predicts W/D/L best (leave-one-out)")
     print("=" * 60)
     for tour in sorted(data):
         ms = data[tour]
-        print(f"\n{tour}世界杯 ({len(ms)}场):")
-        print(f"  {'底座':<22} {'方向准确率':>8} {'Brier':>9}")
+        print(f"\n{tour} World Cup ({len(ms)} matches):")
+        print(f"  {'base':<22} {'dir acc':>8} {'Brier':>9}")
         print("  " + "-" * 42)
         for keys, name in RUNS:
             acc, brier, n = evaluate(ms, keys)
             print(f"  {name:<20} {acc:>8.0%} {brier:>10.4f}")
     print("\n" + "=" * 60)
-    print("  看点: xG 是否跨两届都 ≤ 进球的 Brier (更准/更稳)")
+    print("  watch: does xG beat goals' Brier in BOTH tournaments (more accurate/stable)")
     print("=" * 60)
 
 

@@ -1,20 +1,22 @@
 """
-fetch_statsbomb.py — 抓 StatsBomb 开放数据的世界杯比赛级统计 (含 xG)
-=====================================================================
-从 StatsBomb 事件数据按队汇总: xG / 射门 / 射正 / 传球 (+ 真实比分)，
-存成 data/statsbomb_wc.csv。用于 xG 底座 vs 进球底座的模型对决。
+fetch_statsbomb.py — scrape StatsBomb Open Data for WC match-level stats (incl. xG)
+==================================================================================
+Aggregates StatsBomb event data per team: xG / shots / shots-on-target / passes
+(+ actual score) into crucible/data/statsbomb_wc.csv. Used for the xG-base vs
+goals-base model bake-off.
 
-数据源: github.com/statsbomb/open-data (每脚射门自带 statsbomb_xg)
-覆盖: 2018(43/3) + 2022(43/106) 世界杯
+Source: github.com/statsbomb/open-data (every shot carries statsbomb_xg)
+Coverage: 2018 (43/3) + 2022 (43/106) World Cups
 
-用法: python oracle/io/fetch_statsbomb.py   (增量, 已抓的跳过)
+Usage: python oracle/io/fetch_statsbomb.py   (incremental, skips already-scraped)
 """
 
 import urllib.request, json, csv, os, time
 from collections import defaultdict
 
 BASE = "https://raw.githubusercontent.com/statsbomb/open-data/master/data"
-OUT = "data/statsbomb_wc.csv"
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OUT = os.path.join(_ROOT, "crucible", "data", "statsbomb_wc.csv")  # research-only data
 COMPS = [(43, 3, "2018"), (43, 106, "2022")]
 ON_TARGET = {"Goal", "Saved", "Saved To Post"}
 
@@ -42,7 +44,7 @@ def load_done():
 
 
 def aggregate(match_id, home, away):
-    """拉一场的事件, 按队汇总 xG/射门/射正/传球。"""
+    """Pull one match's events and aggregate xG/shots/sot/passes per team."""
     ev = get(f"{BASE}/events/{match_id}.json")
     xg = defaultdict(float); shots = defaultdict(int)
     sot = defaultdict(int); passes = defaultdict(int)
@@ -65,34 +67,34 @@ def aggregate(match_id, home, away):
 
 
 def main():
-    os.makedirs("data", exist_ok=True)
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
     done, rows = load_done()
-    print(f"已有 {len(done)} 场, 增量抓取...")
+    print(f"have {len(done)} matches, incremental fetch...")
 
     for comp_id, season_id, label in COMPS:
         matches = get(f"{BASE}/matches/{comp_id}/{season_id}.json")
         todo = [m for m in matches if str(m["match_id"]) not in done]
-        print(f"\n{label}世界杯: {len(matches)}场, 待抓 {len(todo)}")
+        print(f"\n{label} WC: {len(matches)} matches, {len(todo)} to fetch")
         for i, m in enumerate(todo):
             mid = m["match_id"]
             h = m["home_team"]["home_team_name"]; a = m["away_team"]["away_team_name"]
             try:
                 agg = aggregate(mid, h, a)
             except Exception as e:
-                print(f"  [{i+1}/{len(todo)}] {mid} 失败: {e}"); continue
+                print(f"  [{i+1}/{len(todo)}] {mid} failed: {e}"); continue
             row = {"tournament": label, "date": m["match_date"], "match_id": mid,
                    "home": h, "away": a,
                    "home_score": m["home_score"], "away_score": m["away_score"], **agg}
             rows.append(row)
             print(f"  [{i+1}/{len(todo)}] {m['match_date']} {h} {m['home_score']}-{m['away_score']} {a}"
                   f"  xG {agg['home_xg']}-{agg['away_xg']}")
-            # 每场即时落盘 (防中断)
+            # flush each match (crash-safe)
             with open(OUT, "w", newline="", encoding="utf-8") as fp:
                 w = csv.DictWriter(fp, fieldnames=COLS, extrasaction="ignore")
                 w.writeheader(); w.writerows(rows)
             time.sleep(0.3)
 
-    print(f"\n保存完成: {len(rows)} 场 → {OUT}")
+    print(f"\ndone: {len(rows)} matches -> {OUT}")
 
 
 if __name__ == "__main__":

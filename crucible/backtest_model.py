@@ -1,14 +1,15 @@
 """
-backtest_model.py — 纯模型预测回测 (不涉及下注)
-==================================================
-对每场 WC2026 已完赛比赛预测胜平负, 比对实际结果, 看模型准不准。
+backtest_model.py — pure model prediction backtest (no betting)
+===============================================================
+Predict W/D/L for every finished WC2026 match, compare with actual, see how
+accurate the model is.
 
-两个用例:
-  A 冻结(pre-tournament): 只用开赛前数据算一次攻防模型, 预测全部比赛
-  B 滚动(rolling update):  每场开赛前用最新数据重算模型 (严格无未来函数)
+Two modes:
+  A frozen  (pre-tournament): compute strength once from pre-tournament data, predict all
+  B rolling (rolling update): recompute from latest data before each match (strict no look-ahead)
 
-用法: python backtest_model.py
-数据: data/cslc_history.csv (比分) + data/results.csv (攻防模型输入)
+Usage: python crucible/backtest_model.py
+Data: data/cslc_history.csv (scores) + data/results.csv (strength-model input)
 """
 
 import csv, sys, os
@@ -21,7 +22,7 @@ from oracle.core.mundial_prophet import (
     StrengthCalculator, PoissonPredictor, h2h_adjustment, TeamStrength, brier_score,
 )
 
-CN = {"W": "胜", "D": "平", "L": "负"}
+CN = {"W": "W", "D": "D", "L": "L"}
 
 
 def load_wc_results(path="data/cslc_history.csv"):
@@ -44,7 +45,7 @@ def load_wc_results(path="data/cslc_history.csv"):
 
 
 def predict(calc, pe, home, away, hist):
-    """用 calc 算攻防, hist 只含开赛前比赛(无未来函数)做 H2H。"""
+    """Compute strength via calc; hist holds only pre-match games (no look-ahead) for H2H."""
     hs = calc.compute(home)
     aws = calc.compute(away)
     hm, am, _ = h2h_adjustment(home, away, hist)
@@ -60,7 +61,7 @@ def run():
     pe = PoissonPredictor()
     games = load_wc_results()
     if not games:
-        print("无已完赛数据 (先跑 fetch_cslc_history.py)")
+        print("no finished-match data (run fetch_cslc_history.py first)")
         return
 
     start = datetime.strptime(games[0]["date"], "%Y-%m-%d").date()
@@ -68,10 +69,10 @@ def run():
     calc_frozen = StrengthCalculator(pre, ranks, ref_date=start)
 
     print("=" * 78)
-    print(f"  纯模型预测回测 (不下注) | {len(games)}场 | 开赛日 {start}")
-    print(f"  A 冻结: 只用开赛前数据  |  B 滚动: 每场用最新数据重算(无未来函数)")
+    print(f"  pure model backtest (no betting) | {len(games)} matches | start {start}")
+    print(f"  A frozen: pre-tournament data only  |  B rolling: recompute per match (no look-ahead)")
     print("=" * 78)
-    print(f'{"日期":<11}{"对阵":<18}{"实际":>5} | {"A冻结":>6}{"":>3} | {"B滚动":>6}')
+    print(f'{"date":<11}{"match":<18}{"act":>5} | {"A frozen":>8}{"":>3} | {"B rolling":>9}')
     print("-" * 78)
 
     accA = accB = 0
@@ -79,10 +80,10 @@ def run():
     rows = []
     for g in games:
         d = datetime.strptime(g["date"], "%Y-%m-%d").date()
-        # A 冻结
+        # A frozen
         pA = predict(calc_frozen, pe, g["home"], g["away"], pre).probs()
         pickA = max(pA, key=pA.get)
-        # B 滚动
+        # B rolling
         past = [x for x in allm if x.match_date < d]
         calcB = StrengthCalculator(past, ranks, ref_date=d)
         pB = predict(calcB, pe, g["home"], g["away"], past).probs()
@@ -99,23 +100,24 @@ def run():
         rows.append((g, pickA, hitA, pickB, hitB))
 
     n = len(games)
-    # 决胜场(非平局)单独统计: 模型几乎不预测平局, 平局必miss, 看"选强队"真实命中
+    # decisive (non-draw) only: model rarely predicts draws, so draws always miss;
+    # this shows the true "pick the stronger team" rate
     dec = [r for r in rows if r[0]["result"] != "D"]
     decA = sum(1 for g, pa, ha, pb, hb in dec if ha)
     decB = sum(1 for g, pa, ha, pb, hb in dec if hb)
     draws = n - len(dec)
     print("-" * 78)
-    print(f"\n  全部{n}场方向准确率:  A冻结 {accA}/{n}={accA/n:.0%}    B滚动 {accB}/{n}={accB/n:.0%}")
-    print(f"  Brier:              A冻结 {bsA/n:.4f}        B滚动 {bsB/n:.4f}   (越低越好)")
-    print(f"\n  其中平局 {draws} 场 (模型几乎从不预测平局 → 必miss)")
-    print(f"  决胜场(非平局){len(dec)}场 选对强队:  A冻结 {decA}/{len(dec)}={decA/len(dec):.0%}    "
-          f"B滚动 {decB}/{len(dec)}={decB/len(dec):.0%}")
-    # 两者分歧的场次
+    print(f"\n  all {n} matches direction accuracy:  A frozen {accA}/{n}={accA/n:.0%}    B rolling {accB}/{n}={accB/n:.0%}")
+    print(f"  Brier:                                A frozen {bsA/n:.4f}        B rolling {bsB/n:.4f}   (lower is better)")
+    print(f"\n  of which draws: {draws} (model almost never predicts a draw -> always miss)")
+    print(f"  decisive (non-draw) {len(dec)} pick-the-stronger:  A frozen {decA}/{len(dec)}={decA/len(dec):.0%}    "
+          f"B rolling {decB}/{len(dec)}={decB/len(dec):.0%}")
+    # where A and B disagree
     diff = [(g, pa, pb) for g, pa, ha, pb, hb in rows if pa != pb]
-    print(f"\n  A/B 预测分歧 {len(diff)} 场 (滚动更新改变了预测):")
+    print(f"\n  A/B disagree on {len(diff)} matches (rolling update changed the pick):")
     for g, pa, pb in diff:
-        who = "B对" if pb == g["result"] else ("A对" if pa == g["result"] else "都错")
-        print(f"    {g['date']} {cn(g['home'])}vs{cn(g['away'])} 实际{CN[g['result']]} | A判{CN[pa]} B判{CN[pb]} → {who}")
+        who = "B right" if pb == g["result"] else ("A right" if pa == g["result"] else "both wrong")
+        print(f"    {g['date']} {cn(g['home'])}vs{cn(g['away'])} actual {CN[g['result']]} | A {CN[pa]} B {CN[pb]} -> {who}")
     print("=" * 78)
 
 

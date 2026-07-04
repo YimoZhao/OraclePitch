@@ -1,17 +1,18 @@
 """
-ablation.py — Q1: 贝叶斯收缩 / 对手校正 各自值多少
-=====================================================
-问题: 去掉贝叶斯收缩、去掉对手校正, 模型会差多少?
-方法: 4 个变体, 在 2026 世界杯已踢比赛上滚动无未来函数预测,
-      比 方向命中率 / Brier / LogLoss。
+ablation.py — Q1: how much are Bayesian shrinkage / opponent correction worth?
+==============================================================================
+Question: how much worse is the model without Bayesian shrinkage, or without
+opponent correction?
+Method: 4 variants, rolling no-look-ahead prediction on the played 2026 WC matches,
+        compare direction accuracy / Brier / LogLoss.
 
-变体:
-  full      = 全有 (生产模型)
-  no_shrink = 去收缩 (shrink_k=0 → 完全信实战数据, 不往排名先验拉)
-  no_oppc   = 去对手校正 (_rank_factor 恒=1, 打谁进球都一样值钱)
-  neither   = 两个都去
+Variants:
+  full      = everything (production model)
+  no_shrink = no shrinkage (shrink_k=0 -> fully trust match data, no rank prior)
+  no_oppc   = no opponent correction (_rank_factor == 1, all goals weighted equally)
+  neither   = both off
 
-用法: python crucible/ablation.py
+Usage: python crucible/ablation.py
 """
 
 import sys, os, csv, math
@@ -28,7 +29,7 @@ RESULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data",
 
 
 class NoOppCorr(StrengthCalculator):
-    """去掉对手强度校正: 打谁的进球都一样权重。"""
+    """No opponent-strength correction: goals against anyone weighted equally."""
     def _rank_factor(self, opp):
         return 1.0
 
@@ -40,15 +41,15 @@ def make_calc(matches, ranks, ref_date, shrink=True, oppcorr=True):
 
 
 VARIANTS = [
-    ("full     (全有)", True, True),
-    ("no_shrink(去收缩)", False, True),
-    ("no_oppc  (去对手校正)", True, False),
-    ("neither  (都去)", False, False),
+    ("full     (all)", True, True),
+    ("no_shrink     ", False, True),
+    ("no_oppc       ", True, False),
+    ("neither       ", False, False),
 ]
 
 
 def wc_games(allm):
-    """2026 世界杯已踢比赛 (含小组赛+淘汰赛), 从原始 csv 读 neutral。"""
+    """Played 2026 WC matches (group + knockout); neutral flag from the raw csv."""
     neu = {}
     for r in csv.DictReader(open(RESULTS, encoding="utf-8")):
         neu[(r["date"], norm(r["home_team"]), norm(r["away_team"]))] = \
@@ -91,9 +92,9 @@ def run():
     allm = load_matches("data/results.csv")
     ranks = builtin_ranks()
     print("=" * 68)
-    print("  Q1 消融: 收缩 / 对手校正 各自值多少  (2026世界杯已踢比赛滚动预测)")
+    print("  Q1 ablation: value of shrinkage / opponent correction  (rolling on 2026 WC)")
     print("=" * 68)
-    print(f"  {'变体':<20}{'方向命中':>8}{'有胜负命中':>10}{'Brier':>9}{'LogLoss':>9}")
+    print(f"  {'variant':<16}{'dir hit':>8}{'decisive hit':>13}{'Brier':>9}{'LogLoss':>9}")
     print("  " + "-" * 60)
     base = None
     for name, shrink, oppcorr in VARIANTS:
@@ -102,9 +103,9 @@ def run():
             base = r
         dbr = r["brier"] - base["brier"]
         tag = "" if name.startswith("full") else f"  (Brier {'+' if dbr>=0 else ''}{dbr:.4f})"
-        print(f"  {name:<20}{r['acc']:>7.0%}{r['dec_acc']:>10.0%}{r['brier']:>9.4f}{r['logloss']:>9.4f}{tag}")
-    print(f"\n  样本: {base['n']} 场 (2026世界杯)")
-    print("  看点: Brier/LogLoss 越低越好。去掉后变大 = 该组件在起正作用。")
+        print(f"  {name:<16}{r['acc']:>7.0%}{r['dec_acc']:>13.0%}{r['brier']:>9.4f}{r['logloss']:>9.4f}{tag}")
+    print(f"\n  sample: {base['n']} matches (2026 WC)")
+    print("  watch: lower Brier/LogLoss is better. removing a piece and it rises = that piece helps.")
 
 
 if __name__ == "__main__":

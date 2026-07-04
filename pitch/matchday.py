@@ -1,23 +1,24 @@
 """
-daily_bet.py — 每日实战下注流水线 (写死: 数据 → 模型 → 凯利 → 对冲)
-==================================================================
-一条命令跑完, 给定数据结果唯一。与 backtest_daily 共用同一个 hedge_strategy.decide,
-保证"今天怎么下注"和"历史回测"逻辑完全一致, 不会每次手动跑结果都不一样。
+matchday.py — daily live betting pipeline (fixed: data -> model -> Kelly -> hedge)
+=================================================================================
+One command, deterministic output for given data. Shares hedge_strategy.decide
+with backtest_daily, so "how to bet today" and "historical backtest" use identical
+logic (no drift between manual runs).
 
-固定流程 (写死, 不手动):
-  [1] 更新国际比赛数据 results.csv      —— 攻防模型输入
-  [2] 抓今日体彩开售赔率 (直接盘+让球盘)
-  [3] 逐场 无未来函数算攻防模型 → 三核心+凯利+对冲 → 输出下注建议
+Fixed flow (not manual):
+  [1] update international results (results.csv)  -- strength-model input
+  [2] fetch today's CSLC open odds (straight + handicap)
+  [3] per match: no-look-ahead strength model -> three-core + Kelly + hedge -> advice
 
-用法:
-  python daily_bet.py             正常跑 (抓最新数据)
-  python daily_bet.py --no-fetch  跳过抓取, 用本地最近一次结果调试
+Usage:
+  python pitch/matchday.py             normal run (fetch latest data)
+  python pitch/matchday.py --no-fetch  skip fetching, debug with the last local result
 """
 
 import sys, os, urllib.request
 from datetime import date
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # 仓库根目录进 import 路径
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # put repo root on import path
 from oracle.core.goal_miner import load_matches, builtin_ranks, cn, norm, TEAM_CN
 from oracle.core.mundial_prophet import (
     StrengthCalculator, PoissonPredictor, h2h_adjustment, TeamStrength,
@@ -25,16 +26,16 @@ from oracle.core.mundial_prophet import (
 from oracle.strategy.hedge_strategy import decide, STAKE_TIERS
 from oracle.strategy.xg_luck import luck_note
 
-# --big: 去掉 300 帽, 确定性高时放大下注 (默认档位上限6%=300; big档位上限12%=600)
+# --big: remove the 300 cap, scale up when certainty is high (default top tier 6%=300; big 12%=600)
 BIG_TIERS = ((0.85, 0.12), (0.70, 0.08), (0.50, 0.04))
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # 仓库根(pitch 的上一级)
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root (parent of pitch)
 RESULTS_CSV = os.path.join(ROOT, "data", "results.csv")
 RESULTS_URL = "https://raw.githubusercontent.com/martj42/international_results/master/results.csv"
 INIT_CAPITAL = 5000.0
 
-CN = {"W": "胜", "D": "平", "L": "负"}
-HCN = {"W": "让胜", "D": "让平", "L": "让负"}
+CN = {"W": "Win", "D": "Draw", "L": "Loss"}
+HCN = {"W": "H-Win", "D": "H-Draw", "L": "H-Loss"}   # handicap-adjusted
 CN_TO_EN = {v: k for k, v in TEAM_CN.items()}
 
 
@@ -43,20 +44,20 @@ def resolve(name: str) -> str:
     return CN_TO_EN.get(name, norm(name))
 
 
-# ── [1] 数据 ────────────────────────────────────────────────
+# ── [1] data ────────────────────────────────────────────────
 def update_results():
-    print("[1/3] 更新国际比赛数据 results.csv ...")
+    print("[1/3] updating international results (results.csv) ...")
     try:
         urllib.request.urlretrieve(RESULTS_URL, RESULTS_CSV)
         n = len(load_matches(RESULTS_CSV))
-        print(f"      完成: {n} 场")
+        print(f"      done: {n} matches")
     except Exception as e:
-        print(f"      失败({e}), 用本地缓存继续")
+        print(f"      failed ({e}), continuing with local cache")
 
 
-# ── [2] 今日体彩开售赔率 ────────────────────────────────────
+# ── [2] today's CSLC open odds ──────────────────────────────
 def fetch_today():
-    print("[2/3] 抓今日体彩开售赔率 (fetch_cslc) ...")
+    print("[2/3] fetching today's CSLC open odds (fetch_cslc) ...")
     from oracle.io.fetch_cslc import fetch
     rows = fetch()
     games = []
@@ -77,20 +78,20 @@ def fetch_today():
             "home": resolve(r["homeTeam"]), "away": resolve(r["awayTeam"]),
             "spf": spf, "hspf": hspf,
         })
-    print(f"      今日 {len(games)} 场世界杯")
+    print(f"      {len(games)} World Cup matches today")
     return games
 
 
-# ── [3] 逐场决策输出 ────────────────────────────────────────
+# ── [3] per-match decision output ───────────────────────────
 def show(g, dec, mp, sw):
     B = "═" * 56
     print(f"\n╔{B}╗")
-    print(f"  [{g['no']}] {g['home_cn']} vs {g['away_cn']}  (样本{sw:.0f})")
-    print(f"  模型: 胜{mp['W']:.0%} 平{mp['D']:.0%} 负{mp['L']:.0%}"
-          f"  | 直接盘 {g['spf']['W']:.2f}/{g['spf']['D']:.2f}/{g['spf']['L']:.2f}", end="")
+    print(f"  [{g['no']}] {g['home']} vs {g['away']}  (sample {sw:.0f})")
+    print(f"  model: W {mp['W']:.0%} D {mp['D']:.0%} L {mp['L']:.0%}"
+          f"  | straight {g['spf']['W']:.2f}/{g['spf']['D']:.2f}/{g['spf']['L']:.2f}", end="")
     if g["hspf"]:
         hc, ho = g["hspf"][0]
-        print(f"  | 让{hc:+d} {ho['W']:.2f}/{ho['D']:.2f}/{ho['L']:.2f}")
+        print(f"  | hcap {hc:+d} {ho['W']:.2f}/{ho['D']:.2f}/{ho['L']:.2f}")
     else:
         print()
     note = luck_note(g["home"], g["away"])
@@ -99,12 +100,12 @@ def show(g, dec, mp, sw):
     print(f"╟{'─'*56}╢")
 
     if dec.action == "skip":
-        print(f"  ✗ 不投   {dec.basis}")
+        print(f"  x skip   {dec.basis}")
         print(f"╚{B}╝")
         return
 
     if dec.action == "single":
-        print(f"  ★ 单注「{CN[dec.choice]}」 {dec.total:.0f}元 @{dec.odds_single:.2f}")
+        print(f"  * single [{CN[dec.choice]}] {dec.total:.0f} @{dec.odds_single:.2f}")
         print(f"    {dec.basis}")
         print(f"╚{B}╝")
         return
@@ -114,11 +115,11 @@ def show(g, dec, mp, sw):
     total = dec.total
     p_main = dec.main_amt * dec.odds_main - total
     p_ins = dec.insure_amt * dec.odds_insure - total
-    line = f"让{dec.handicap:+d}盘" if dec.handicap != 0 else "直接盘"
-    print(f"  ★ 对冲({line})  总投 {total:.0f}元")
-    print(f"    主注 {tag[dec.main]} {dec.main_amt:.0f}元 @{dec.odds_main:.2f}"
-          f"   +   保险 {tag[dec.insure]} {dec.insure_amt:.0f}元 @{dec.odds_insure:.2f}")
-    print(f"    主注中→{p_main:+.0f}  保险中→{p_ins:+.0f}  缝({tag[dec.gap]})中→{-total:+.0f}")
+    line = f"handicap {dec.handicap:+d}" if dec.handicap != 0 else "straight"
+    print(f"  * hedge ({line})  total {total:.0f}")
+    print(f"    main {tag[dec.main]} {dec.main_amt:.0f} @{dec.odds_main:.2f}"
+          f"   +   insure {tag[dec.insure]} {dec.insure_amt:.0f} @{dec.odds_insure:.2f}")
+    print(f"    main hits -> {p_main:+.0f}  insure hits -> {p_ins:+.0f}  gap ({tag[dec.gap]}) hits -> {-total:+.0f}")
     print(f"    {dec.basis}")
     print(f"╚{B}╝")
 
@@ -133,10 +134,11 @@ def run():
 
     games = [] if "--no-fetch" in sys.argv else fetch_today()
     if not games:
-        print("[3/3] 今日无开售世界杯比赛 (或 --no-fetch)")
+        print("[3/3] no World Cup matches on sale today (or --no-fetch)")
         return
 
-    # 体彩按比赛日期(北京时间)挂牌, 一次开售跨多日。按日期分组, 默认只跑最近一天。
+    # CSLC lists by match date (Beijing time); one release spans several days.
+    # Group by date; by default only run the nearest day.
     from collections import defaultdict
     by_date = defaultdict(list)
     for g in games:
@@ -148,15 +150,15 @@ def run():
     elif date_args:
         target_dates = [d for d in dates if d in date_args]
     else:
-        target_dates = dates[:1]  # 默认最近一个比赛日 = 今天
+        target_dates = dates[:1]  # default: nearest match day = today
 
-    print(f"[3/3] 模型 → 凯利 → 对冲")
-    print(f"      开售日期: {', '.join(f'{d}({len(by_date[d])}场)' for d in dates)}")
-    print(f"      本次分析: {', '.join(target_dates)}  (改日期: python daily_bet.py 06-27 | 全部: --all)")
+    print(f"[3/3] model -> Kelly -> hedge")
+    print(f"      on sale: {', '.join(f'{d}({len(by_date[d])})' for d in dates)}")
+    print(f"      analyzing: {', '.join(target_dates)}  (pick a date: python pitch/matchday.py 06-27 | all: --all)")
 
     tiers = BIG_TIERS if "--big" in sys.argv else STAKE_TIERS
     if "--big" in sys.argv:
-        print(f"      仓位: --big 无300帽 (确定性档位上限12%=600元)")
+        print(f"      sizing: --big removes the 300 cap (top tier 12% = 600)")
     cap = INIT_CAPITAL
     games = [g for d in target_dates for g in by_date[d]]
     for g in games:
@@ -171,7 +173,7 @@ def run():
         dec = decide(pred, g["spf"], g["hspf"], sw, cap, tiers)
         show(g, dec, pred.probs(), sw)
 
-    print(f"\n  资金基准: {cap:.0f}元 | 注: 实际下注前人工确认伤停/默契球/轮换/天气")
+    print(f"\n  capital base: {cap:.0f} | note: before betting, manually confirm injuries/collusion/rotation/weather")
 
 
 if __name__ == "__main__":
