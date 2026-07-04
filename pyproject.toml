@@ -1,0 +1,14 @@
+[project]
+name = "oracle-pitch"
+version = "1.0.0"
+description = "World Cup betting analysis system"
+requires-python = ">=3.12"
+dependencies = [
+    "scipy>=1.17.1",
+    "pandas>=3.0.2",
+    "numpy>=2.4.4",
+    "playwright>=1.60.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["."]

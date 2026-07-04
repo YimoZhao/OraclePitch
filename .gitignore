@@ -1,0 +1,31 @@
+# Python 字节码缓存
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 虚拟环境
+.venv/
+venv/
+
+# 打包/分发
+*.egg-info/
+build/
+dist/
+
+# 系统/编辑器垃圾
+.DS_Store
+.idea/
+
+# 测试/回测生成产物 (可复跑, 不入库)
+test_output/
+.pytest_cache/
+
+# 抓取调试截图
+data/*.png
+
+# 个人下注记录(隐私, 不入库; 格式见 records/bets.example.csv)
+records/bets.csv
+
+# 第三方抓取/下载的数据(不转发, 规避 ToS/版权; clone 后自己跑 fetch_* 生成)
+data/*.csv
+crucible/data/*.csv
