@@ -24,6 +24,7 @@ Hedge = detect -> evaluate -> allocate; hedging cuts single-outcome variance.
 
 from __future__ import annotations
 from dataclasses import dataclass
+import math
 
 from oracle.model.mundial_prophet import MatchPrediction, handicap_probs
 from oracle.strategy.stadia_sphinx import (
@@ -202,3 +203,72 @@ def result_for_handicap(home_score: int, away_score: int, hc: int) -> str:
     """Actual W/D/L after handicap: net=(home-away)+hcap, >0 win / =0 draw / <0 loss."""
     net = (home_score - away_score) + hc
     return "W" if net > 0 else ("D" if net == 0 else "L")
+
+
+# ======================================================================
+# Strategy board — every option with its true metrics, for AI + human to
+# choose from. No mechanical filter: EV is the TRUE value (hedge break-even
+# is rate > gap/(1-gap)); the reader decides when to use which strategy.
+# ======================================================================
+@dataclass
+class StrategyProfile:
+    strategy: str        # "single" | "hedge" | "lottery"
+    line: str            # "straight" | "hcap -1" | "N-fold parlay"
+    bet: str             # human-readable action
+    win_rate: float      # P(this option profits)
+    payout: float        # net profit multiple if it wins (odds-1 / guaranteed rate)
+    certainty: float     # model-vs-market agreement (0-1); n/a (=0) for parlay
+    ev: float            # true expected value, model-based
+    risk: str            # one-line risk
+
+
+def _single_profile(ln: Line) -> StrategyProfile:
+    p, o = ln.probs, ln.odds
+    c = max(p, key=p.get)                       # bet the model's favorite
+    mk = _devig(o)
+    lbl = "straight" if ln.handicap == 0 else f"hcap {ln.handicap:+d}"
+    return StrategyProfile(
+        "single", lbl, f"{c} @{o[c]:.2f}",
+        win_rate=p[c], payout=o[c] - 1.0, certainty=_certainty(p[c], mk[c]),
+        ev=p[c] * o[c] - 1.0, risk=f"lose unless {c} ({1 - p[c]:.0%} against)")
+
+
+def _hedge_profile(ln: Line) -> StrategyProfile | None:
+    p, o = ln.probs, ln.odds
+    gap = min(p, key=p.get)                      # sacrifice the least-likely outcome
+    cov = sorted((c for c in OUTCOMES if c != gap), key=lambda c: p[c], reverse=True)
+    om, oi = o[cov[0]], o[cov[1]]
+    if not check_feasible(om, oi):
+        return None
+    rate = 1.0 / (1.0 / om + 1.0 / oi) - 1.0     # guaranteed rate if not gapped
+    gp = p[gap]
+    mk = _devig(o)
+    lbl = "straight" if ln.handicap == 0 else f"hcap {ln.handicap:+d}"
+    return StrategyProfile(
+        "hedge", lbl, f"cover {cov[0]}+{cov[1]}, gap={gap}",
+        win_rate=1.0 - gp, payout=rate, certainty=_certainty(gp, mk[gap]),
+        ev=(1.0 - gp) * rate - gp,               # true EV; +EV iff rate > gap/(1-gap)
+        risk=f"gap {gap} hits -> full loss ({gp:.0%})")
+
+
+def evaluate_strategies(pred: MatchPrediction, spf: dict[str, float],
+                        hspf_lines: list[tuple[int, dict[str, float]]]) -> list[StrategyProfile]:
+    """Per-match options: best single (straight) + best hedge (across lines, by true EV).
+    The lottery/parlay is portfolio-level — see parlay_profile()."""
+    lines = build_lines(pred, spf, hspf_lines)
+    out = [_single_profile(lines[0])]
+    hedges = [h for ln in lines if (h := _hedge_profile(ln))]
+    if hedges:
+        out.append(max(hedges, key=lambda h: h.ev))
+    return out
+
+
+def parlay_profile(legs: list[tuple[str, float, float]]) -> StrategyProfile:
+    """Lottery: combine legs (label, win_prob, odds) into a parlay.
+    Joint win = product of win_probs (independence approx); odds = product of odds."""
+    win = math.prod(w for _, w, _ in legs)
+    odds = math.prod(o for _, _, o in legs)
+    return StrategyProfile(
+        "lottery", f"{len(legs)}-fold parlay", " x ".join(l for l, _, _ in legs),
+        win_rate=win, payout=odds - 1.0, certainty=0.0,
+        ev=win * odds - 1.0, risk=f"all {len(legs)} legs must win")

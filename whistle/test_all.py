@@ -234,6 +234,15 @@ _hp = handicap_probs(_pred, -1)
 log("E2E.3", "handicap prob conversion", abs(_hp["W"] - _pred.p_win) > 0.01,
     f"straight win {_pred.p_win:.0%} vs hcap-1 win {_hp['W']:.0%}")
 
+# strategy board: single/hedge each with true EV, + parlay (lottery)
+from oracle.strategy.hedge_strategy import evaluate_strategies, parlay_profile
+_profs = evaluate_strategies(_pred, _spf, _hspf)
+log("E2E.4", "strategy board options", len(_profs) >= 1 and all(hasattr(p, "ev") for p in _profs),
+    ", ".join(p.strategy for p in _profs))
+_par = parlay_profile([("X", 0.6, 1.5), ("Y", 0.5, 2.0)])
+log("E2E.5", "parlay profile", abs(_par.win_rate - 0.30) < 1e-9 and abs(_par.payout - 2.0) < 1e-9,
+    f"win {_par.win_rate:.0%} payout {_par.payout:.2f} ev {_par.ev:+.0%}")
+
 # =====================================================================
 # Summary
 # =====================================================================
