@@ -1,1 +1,1 @@
-match_id,match_date,home_team,away_team,stage,model_w,model_d,model_l,pin_w,pin_d,pin_l,poly_w,odds_w,odds_d,odds_l,handicap,choice,amount,kelly_amt,override,h2h_note,certainty,payout_ratio,hedge_note,result,payout,profit,balance
+match_id,match_date,home_team,away_team,stage,model_w,model_d,model_l,pin_w,pin_d,pin_l,odds_w,odds_d,odds_l,handicap,choice,amount,kelly_amt,override,h2h_note,certainty,payout_ratio,hedge_note,result,payout,profit,balance

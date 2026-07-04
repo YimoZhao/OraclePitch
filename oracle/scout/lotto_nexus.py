@@ -22,7 +22,6 @@ class BetRecord:
     pin_w: float = 0.0
     pin_d: float = 0.0
     pin_l: float = 0.0
-    poly_w: float = 0.0
     odds_w: float = 0.0
     odds_d: float = 0.0
     odds_l: float = 0.0
@@ -65,13 +64,14 @@ class LottoNexus:
             for row in csv.DictReader(f):
                 for k in row:
                     if k in ("model_w","model_d","model_l","pin_w","pin_d","pin_l",
-                             "poly_w","odds_w","odds_d","odds_l","amount","kelly_amt",
+                             "odds_w","odds_d","odds_l","amount","kelly_amt",
                              "certainty","payout_ratio",
                              "payout","profit","balance"):
                         row[k] = float(row[k]) if row[k] else 0.0
                     elif k == "handicap":
                         row[k] = int(row[k]) if row[k] else 0
-                out.append(BetRecord(**row))
+                # ignore unknown columns (schema drift / removed fields)
+                out.append(BetRecord(**{k: v for k, v in row.items() if k in self._cols}))
         return out
 
     def settle(self, match_id: str, result: str, cur_balance: float) -> bool:
