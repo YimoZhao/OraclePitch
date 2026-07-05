@@ -20,7 +20,7 @@ from collections import defaultdict
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from oracle.model.goal_miner import load_matches, builtin_ranks, norm
 from oracle.model.mundial_prophet import (
-    StrengthCalculator, PoissonPredictor, h2h_adjustment, TeamStrength,
+    StrengthCalculator, PoissonPredictor, predict_match,
 )
 
 RESULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "results.csv")
@@ -63,12 +63,7 @@ def evaluate(allm, ranks, mult):
         prior = [x for x in allm if x.match_date < m.match_date]
         WCWeighted.WC_MULT = mult
         c = WCWeighted(prior, ranks, ref_date=m.match_date)
-        hs = c.compute(m.home_team); aws = c.compute(m.away_team)
-        hm, am, _ = h2h_adjustment(m.home_team, m.away_team, allm)
-        if hm != 1 or am != 1:
-            hs = TeamStrength(m.home_team, hs.attack * hm, hs.defense, hs.sample_weight)
-            aws = TeamStrength(m.away_team, aws.attack * am, aws.defense, aws.sample_weight)
-        p = pe.predict(hs, aws, neutral=neutral); P = p.probs()
+        p = predict_match(m.home_team, m.away_team, c, allm, neutral=neutral, predictor=pe); P = p.probs()
         act = "W" if m.home_score > m.away_score else ("D" if m.home_score == m.away_score else "L")
         brier += sum((P[k] - (1.0 if k == act else 0.0)) ** 2 for k in "WDL")
         logloss += -math.log(max(P[act], 1e-9))

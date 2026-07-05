@@ -1,18 +1,26 @@
 """
-OraclePitch full pipeline test
-==============================
-Covers all modules L1-L5; report saved to test_output/.
-Usage: python whistle/test_all.py   (run from repo root)
+OraclePitch function check — does every function do what it should?
+==================================================================
+Functional-correctness suite (NOT a backtest). Asserts each module's FUNCTIONS
+behave correctly: probabilities normalize, hedge feasibility/EV compute right,
+records settle P&L accurately, predict_match == the manual pipeline, etc.
+Pass/fail, module by module (L1 data ... L5 accounting + E2E). Contrast the
+backtests in this folder (backtest_*/ablation/xg_*), which ask whether the model
+is any *good* — this asks whether the code is *correct*.
+
+Report saved to crucible/test_output/.
+Usage: python crucible/function_check.py
 """
 
 import os, sys, json
 from datetime import date
 from itertools import combinations
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # put repo root on import path
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))  # put repo root on import path
 
-# output dir
-OUT = "test_output"
+# output dir (kept next to this script, not tied to the caller's CWD)
+OUT = os.path.join(HERE, "test_output")
 os.makedirs(OUT, exist_ok=True)
 
 # collect results
@@ -51,7 +59,7 @@ log("L1.5", "FIFA ranks", len(ranks) >= 40, f"{len(ranks)} teams")
 print("\n--- L2 MundialProphet ---")
 from oracle.model.mundial_prophet import (
     StrengthCalculator, PoissonPredictor, brier_score,
-    h2h_adjustment, handicap_probs, TeamStrength
+    h2h_adjustment, handicap_probs, TeamStrength, predict_match
 )
 
 calc = StrengthCalculator(matches, ranks, ref_date=date(2026, 6, 19))
@@ -81,6 +89,13 @@ log("L2.8", "handicap prob normalized", abs(hp["W"]+hp["D"]+hp["L"]-1.0) < 0.001
 h_mult, a_mult, msg = h2h_adjustment("Brazil", "Haiti", matches)
 log("L2.9", "H2H Brazil vs Haiti fires", h_mult > 1.0, msg)
 
+# predict_match: the shared pipeline (pitch + crucible) must equal the manual path
+pm = predict_match("France", "Haiti", calc, matches, neutral=True)
+log("L2.12", "predict_match == manual pipeline", abs(pm.p_win - pred.p_win) < 1e-9,
+    f"predict_match win {pm.p_win:.4f} vs manual {pred.p_win:.4f}")
+log("L2.13", "predict_match carries sample_weight",
+    pm.sample_weight == min(fr.sample_weight, ht.sample_weight), f"sw {pm.sample_weight:.1f}")
+
 # H2H sample-size confidence discount
 h2, _, _ = h2h_adjustment("Denmark", "Uruguay", matches)  # 2 matches
 h5, _, _ = h2h_adjustment("Brazil", "Saudi Arabia", matches)  # 5 matches
@@ -101,7 +116,7 @@ for h, a in [("Argentina","France"), ("France","Haiti"), ("Haiti","New Zealand")
     extreme_detail.append(f"{h}vs{a}: {p.lambda_home:.2f}-{p.lambda_away:.2f} {'✓' if ok else '✗'}")
     if not ok:
         cases_ok = False
-log("L2.12", "extreme matchups lambda sane", cases_ok, "; ".join(extreme_detail))
+log("L2.14", "extreme matchups lambda sane", cases_ok, "; ".join(extreme_detail))
 
 # =====================================================================
 # L3 StadiaSphinx
@@ -151,6 +166,16 @@ from oracle.strategy.hedge_strategy import check_feasible
 
 log("L3.12", "hedge feasible", check_feasible(1.54, 3.42) == True)
 log("L3.13", "hedge infeasible", check_feasible(1.20, 1.30) == False)
+
+# L3.6 mirage luck_adjust (advisory output layer)
+from oracle.strategy.mirage import luck_adjust, team_luck
+_raw = {"W": 0.55, "D": 0.25, "L": 0.20}
+_adj = luck_adjust(_raw, "Netherlands", "Morocco")   # Netherlands over-performed xG this WC
+log("L3.15", "luck_adjust normalized", abs(sum(_adj.values()) - 1.0) < 1e-9, f"sum {sum(_adj.values()):.6f}")
+_nl = team_luck("Netherlands")
+if _nl and _nl["diff"] > 0:   # only assert direction when the lucky flag actually applies
+    log("L3.16", "lucky favourite shaded into draw",
+        _adj["W"] < _raw["W"] and _adj["D"] > _raw["D"], f"W {_raw['W']:.2f}->{_adj['W']:.2f}")
 
 # =====================================================================
 # L4 LottoNexus

@@ -15,25 +15,26 @@ Strategy = hedge + three-core + fractional Kelly (see hedge_strategy.py):
 Metrics: net P&L / final balance / ROI / max drawdown / max consecutive losses.
 
 Usage: python crucible/backtest_daily.py
-Output: console + test_output/backtest_daily.txt + .json
+Output: console + crucible/test_output/backtest_daily.txt + .json
 """
 
 import csv, os, sys, json, time, subprocess
 from datetime import datetime
 from collections import defaultdict
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from oracle.model.goal_miner import load_matches, builtin_ranks, cn
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from oracle.model.goal_miner import load_matches, builtin_ranks
 from oracle.model.mundial_prophet import (
     StrengthCalculator, PoissonPredictor,
-    h2h_adjustment, TeamStrength, brier_score,
+    predict_match, brier_score,
 )
 from oracle.strategy.hedge_strategy import decide, result_for_handicap
 
 # ── config ──────────────────────────────────────────────────
 CSLC_CSV = "data/cslc_history.csv"
 RESULTS_CSV = "data/results.csv"
-OUT = "test_output"
+OUT = os.path.join(HERE, "test_output")
 INIT_CAPITAL = 5000.0
 
 CN = {"W": "W", "D": "D", "L": "L"}
@@ -107,14 +108,8 @@ def load_cslc_closing(path=CSLC_CSV):
 def rolling_predict(all_matches, ranks, pred_engine, home, away, match_date):
     past = [m for m in all_matches if m.match_date < match_date]  # no peeking
     calc = StrengthCalculator(past, ranks, ref_date=match_date)
-    hs = calc.compute(home)
-    aws = calc.compute(away)
-    hm, am, _ = h2h_adjustment(home, away, past)  # H2H also pre-match only
-    if hm != 1.0 or am != 1.0:
-        hs = TeamStrength(home, hs.attack * hm, hs.defense, hs.sample_weight)
-        aws = TeamStrength(away, aws.attack * am, aws.defense, aws.sample_weight)
-    pred = pred_engine.predict(hs, aws, neutral=True)
-    return pred, min(hs.sample_weight, aws.sample_weight)
+    pred = predict_match(home, away, calc, past, neutral=True, predictor=pred_engine)  # H2H also pre-match only
+    return pred, pred.sample_weight
 
 
 # ── per match: settle P&L from the decision ─────────────────────────────────

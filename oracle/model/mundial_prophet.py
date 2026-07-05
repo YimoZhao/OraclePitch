@@ -80,6 +80,7 @@ class MatchPrediction:
     p_draw: float
     p_loss: float
     score_matrix: list[list[float]] = field(default_factory=list)
+    sample_weight: float = 0.0   # min sample weight of the two sides (thinner data -> less trust)
 
     def probs(self) -> dict[str, float]:
         return {"W": self.p_win, "D": self.p_draw, "L": self.p_loss}
@@ -288,7 +289,8 @@ class PoissonPredictor:
                 else: pl += p
         t = pw + pd + pl
         return MatchPrediction(home.team, away.team, lh, la,
-                               pw / t, pd / t, pl / t, mx)
+                               pw / t, pd / t, pl / t, mx,
+                               sample_weight=min(home.sample_weight, away.sample_weight))
 
     def top_scores(self, pred: MatchPrediction, n: int = 5):
         scores = []
@@ -349,6 +351,25 @@ def h2h_adjustment(home: str, away: str, all_matches: list[Match],
         return mult, 1/mult, f"H2H lopsided ({len(h2h)} matches, avg margin {avg_diff:+.1f}, confidence {confidence:.0%}), {home} attack x{mult:.2f}"
     else:
         return 1/mult, mult, f"H2H lopsided ({len(h2h)} matches, avg margin {avg_diff:+.1f}, confidence {confidence:.0%}), {away} attack x{mult:.2f}"
+
+
+def predict_match(home: str, away: str, calc: StrengthCalculator,
+                  matches: list[Match], neutral: bool = True,
+                  predictor: PoissonPredictor | None = None) -> MatchPrediction:
+    """Full per-match pipeline: team strength -> H2H adjustment -> Poisson prediction.
+
+    Shared by the frontend (pitch) and the research backtests (crucible) so every
+    caller runs the exact same model path (this block was previously duplicated in
+    8 places). `matches` feeds H2H and must be pre-match only to avoid look-ahead.
+    """
+    hs = calc.compute(home)
+    aws = calc.compute(away)
+    hm, am, _ = h2h_adjustment(home, away, matches)
+    if hm != 1.0 or am != 1.0:
+        hs = TeamStrength(home, hs.attack * hm, hs.defense, hs.sample_weight)
+        aws = TeamStrength(away, aws.attack * am, aws.defense, aws.sample_weight)
+    pe = predictor or PoissonPredictor()
+    return pe.predict(hs, aws, neutral=neutral)
 
 
 def handicap_probs(pred: MatchPrediction, handicap: int) -> dict[str, float]:

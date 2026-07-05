@@ -20,18 +20,15 @@ from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from oracle.model.goal_miner import load_matches, builtin_ranks
-from oracle.model.mundial_prophet import StrengthCalculator, PoissonPredictor, h2h_adjustment, TeamStrength
+from oracle.model.mundial_prophet import StrengthCalculator, PoissonPredictor, predict_match
 
 START = date(2026, 6, 11)
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_output")
+os.makedirs(OUT, exist_ok=True)
 
 
 def predict(calc, pe, home, away, hist):
-    hs = calc.compute(home); aws = calc.compute(away)
-    hm, am, _ = h2h_adjustment(home, away, hist)
-    if hm != 1.0 or am != 1.0:
-        hs = TeamStrength(home, hs.attack * hm, hs.defense, hs.sample_weight)
-        aws = TeamStrength(away, aws.attack * am, aws.defense, aws.sample_weight)
-    return pe.predict(hs, aws, neutral=True)
+    return predict_match(home, away, calc, hist, neutral=True, predictor=pe)
 
 
 def find_groups(adj, teams):
@@ -61,7 +58,7 @@ def advancers(groups, rank_group):
     return adv | set(best_thirds), best_thirds
 
 
-def run():
+def _run():
     m = load_matches("data/results.csv")
     ranks = builtin_ranks(); pe = PoissonPredictor()
     wc = [x for x in m if x.tournament == "FIFA World Cup" and x.match_date.year == 2026]
@@ -142,6 +139,20 @@ def run():
     compare("A frozen (pre-tournament)", pred_A)
     compare("B rolling (per-match update)", pred_B)
     print("=" * 70)
+
+
+def run():
+    """Run the R32 backtest and mirror the full output to test_output/knockout_r32.txt."""
+    import io, contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        _run()
+    text = buf.getvalue()
+    print(text, end="")
+    path = os.path.join(OUT, "knockout_r32.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    print(f"report -> {path}")
 
 
 if __name__ == "__main__":

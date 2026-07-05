@@ -26,6 +26,9 @@ data/*.png
 # 个人下注记录(隐私, 不入库; 格式见 records/bets.example.csv)
 records/bets.csv
 
-# 第三方抓取/下载的数据(不转发, 规避 ToS/版权; clone 后自己跑 fetch_* 生成)
+# 抓取/下载的数据不入库(clone 后跑 fetch_* 生成)
 data/*.csv
 crucible/data/*.csv
+
+# 内部路线图(不上库)
+FURTHER_WORK*.md

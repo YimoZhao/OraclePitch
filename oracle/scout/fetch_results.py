@@ -2,7 +2,7 @@
 fetch_results.py — download the international-results dataset (strength-model input)
 ===================================================================================
 Source: martj42/international_results (public, redistributable). Feeds the L2 model;
-used by matchday and the crucible backtests.
+used by the kickoff board and the crucible backtests.
 
 Usage: python oracle/scout/fetch_results.py
 """

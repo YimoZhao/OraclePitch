@@ -1,234 +1,156 @@
-# OraclePitch — 世界杯竞彩分析系统 · 工程架构文档 v2
+# OraclePitch — framework doc (models / strategies / features / research / TODO)
 
-## 项目定位
+> **English** · [中文](OraclePitch.zh-CN.md)
 
-以 2026 FIFA 世界杯为周期，总资金 5000 元人民币，通过数学建模、编程工程和策略设计，构建一套理性的竞彩分析系统。核心目标不是"赚钱"（中国体彩返奖率约 75-85%，结构上为负期望），而是通过工程化手段最小化亏损、最大化学习价值，完成一次数学+编程+策略的自我实验。
+> The deep dive. For a quick start see [README.md](README.md); for a specific module see its own README; here we cover the **overall framework, the model/strategy internals, the research findings, and what's not done yet**.
 
-投注范围：仅买 3/1/0（胜/平/负），仅在中国体彩竞彩平台执行。
+## Positioning
 
----
+OraclePitch is a 2026 World Cup betting prediction-and-decision system built entirely on mathematics and statistics, engineered end to end: data collection → attack/defense modeling → probability prediction → single/hedge/lottery **strategy board** → bookkeeping backtests.
 
-## 系统总览
-
-```
-L1 GoalMiner     数据采集层（纯工程）
-        ↓
-L2 MundialProphet 概率模型层（算法）
-        ↓
-L3 StadiaSphinx   决策引擎层（算法 + 人工策略）
-        ↓
-L4 LottoNexus     执行与记录层（人工操作 + 工程）
-        ↓
-L5 JulesRimet     复盘与迭代层（工程 + 策略）
-        ↑_________________________________|  反馈回路
-```
+Sports betting is a negative-sum game and structurally -EV, so the system is not built to profit; reading "who's stronger" isn't hard yet doesn't beat the market (odds already price it in, the house takes its cut), and the real lever on risk and return is the **strategy-layer hedge**. Bets only on win/draw/loss and handicap lines, for learning and research only.
 
 ---
 
-## L1 · GoalMiner 数据采集层
+## Architecture (three layers)
 
-### 模块 1.1：国家队历史比赛数据
+```
+ collect(scout)      model(model)             decide(strategy)          use(pitch)
+──────────────   ──────────────────    ───────────────────────    ──────────────
+results.csv   →  StrengthCalculator →  board: single/hedge/lottery →  kickoff daily
+(intl results)   (24-mo atk/def +       each with win/payout/          board output
+lottery odds  →   opponent corr +       certainty/EV/risk (true EV) →  records/bets.csv
+(cslc)            Bayesian shrink)      hedge: gap/feasibility/lean     (bookkeeping)
+FotMob xG    →    → Poisson +           allocation                  →  backtests
+(luck)            Dixon-Coles →         xG: luck detect + luck-adj      (crucible)
+```
 
-- 用途：泊松模型核心输入
-- 数据源：Kaggle martj42 (GitHub 镜像可直接 curl 下载)
-- 格式：CSV，49,000+ 场，字段 date/home_team/away_team/home_score/away_score/tournament/neutral
-- 过滤：排除友谊赛，近 24 个月，时间衰减 6月1.0 / 12月0.7 / 24月0.4
-- 代码：goal_miner.py → load_matches()
-
-### 模块 1.2：FIFA 排名表
-
-- 用途：对手强度校正
-- 数据源：内置 builtin_ranks()，48 队，世界杯期间不变
-- 未来函数风险：经验证偏差最大 5%（日本），多数 < 2%，对数缩放进一步压缩。折中方案可接受
-- 代码：goal_miner.py → builtin_ranks()
-
-### 模块 1.3：Pinnacle 赔率
-
-- 用途：(1) L2 模型校准参考 (2) L3 决策偏差检查器
-- 获取方式：赛前手动查 Oddschecker.com，每场 1 分钟
-- 核心逻辑：Pinnacle 终盘是全球最高效赔率市场，模型偏差过大时相信市场
-- 代码：stadia_sphinx.py → pinnacle_check()
-
-### 模块 1.4：Polymarket 市场情绪
-
-- 用途：追踪价格变化方向和速度（大资金流向信号）
-- 数据源：Polymarket Gamma API + CLOB API
-- 核心价值：绝对概率受情绪主导，但短时间大幅移动 = 市场消化新信息
-- 当前状态：API 可连通，搜索过滤待完善
-- 代码：poly_tracker.py → PolyTracker
-
-### 模块 1.5：中国体彩竞彩赔率
-
-- 获取方式：手动输入三个数字（主胜/平局/客胜），每场 30 秒
-- 无公开 API，手动输入最务实
-
-### 模块 1.6：数据清洗与标准化
-
-- 球队名映射："Korea Republic" → "South Korea" 等
-- 代码：goal_miner.py → norm(), TEAM_ALIAS
+- **`oracle/`** — backend engine: `scout` (collect) + `model` (model) + `strategy` (strategy). See [oracle/README.md](oracle/README.md).
+- **`pitch/`** — frontend: `kickoff.py` the daily strategy board ([pitch/README](pitch/README.md)).
+- **`crucible/`** — the forge: backtests / hypothesis checks + the full functional test ([crucible/README](crucible/README.md)).
 
 ---
 
-## L2 · MundialProphet 概率模型层
+## Model layer (oracle/model) — detail in [oracle/README.md](oracle/README.md)
 
-### 方法论依据
+**Dixon-Coles bivariate Poisson.** Each team's attack/defense strength comes from the last 24 months of non-friendly matches: time decay, log-scaled opponent-strength correction, and Bayesian shrinkage toward a FIFA-rank prior (guards small samples). λ = attack × defense × `WC_AVG(1.30)` × home factor, ρ=-0.13 corrects low-score draws. Single entry point `predict_match` (strength→H2H→prediction), shared by the frontend and the backtests.
 
-足球世界杯是极小数据量场景（每队 15-25 场有效样本）。这类似于股票量化中噪音大、数据量适中的场景——分类比回归好，简单 ML 比深度学习好。泊松模型只有两个参数（攻击/防守强度），15 场数据约束两个参数，处于统计学合理区间。复杂模型（球员级因子）自由度太多，15 场数据约束不住，必然过拟合。
-
-### 模块 2.1：攻防强度计算
-
+**Core formulas**
 ```
-联赛平均进球（仅用于归一化，不用于预测）
-攻击强度 = 加权场均进球 / 联赛平均进球
-防守强度 = 加权场均失球 / 联赛平均进球
-```
-
-对手强度校正（v2 对数缩放）：
-```
-rf = log(avg_rank + 1) / log(opp_rank + 1)
-  排名1 → ~5.7（v1 线性是50，压缩90%）
-  排名50(均值) → 1.0
-  排名195 → ~0.74
-```
-
-矛刺破盾效应验证：泊松公式是乘法结构（攻×守），弱攻×弱守自动对冲。经验证弱vs弱期望进球回归合理范围，无需额外校正自身水平。
-
-### 模块 2.2：泊松分布比分矩阵
-
-```
-λ_A = A攻击 × B防守 × WC_AVG × 主场系数
-λ_B = B攻击 × A防守 × WC_AVG
-
-WC_AVG_PER_TEAM = 1.30
-  来源：2010-2022 四届世界杯 276 场实测，每队 1.303 球/场
-  偏差：与 7 届均值 1.280 相差仅 1.5%，窗口选择不敏感
-  不用 league_avg：预选赛大比分（法国14-0直布罗陀）会污染基准
-
-主场优势三档：
-  东道主（美/加/墨在本国）: 1.10
-  地理亲近（中北美/南美队）: 1.05
-  完全中立（其余）:         1.00
-```
-
-Dixon-Coles 低分修正：
-```
-ρ = -0.13（Dixon & Coles 1997）
-只修正 (0,0)(1,0)(0,1)(1,1) 四个格子
-实测：世界杯 0-0 实际占比比纯泊松理论高 13%，修正有据
-```
-
-### 模块 2.3：3/1/0 概率输出
-
-矩阵汇总后归一化，输出三个概率。
-
-### 模块 2.4：模型校准
-
-Brier Score = (1/N) × Σ(预测概率 - 实际结果)²
-- 0 = 完美，0.33 = 随机，职业水平 0.20-0.25
-- 每 8-10 场检查一次
-
----
-
-## L3 · StadiaSphinx 决策引擎层
-
-### 决策链路
-
-```
-L2 模型概率 + 体彩赔率
-      ↓
-价值检测：模型概率 > 体彩隐含概率？
-      ↓ 有价值
-凯利公式：算出投注比例和金额
-      ↓
-Pinnacle 偏差检查：偏差 ≤8% 正常 / 8-15% 减半 / >15% 不投
-      ↓
-仓位管理：单场5%上限 / 当日30%上限 / 同组减半 / 回撤降档
-      ↓
-输出最终建议
-```
-
-### 模块 3.1：价值检测
-
-EV = 模型概率 × 赔率 - 1，EV > 0 有价值。不做去抽水处理。
-
-### 模块 3.2：凯利公式
-
-f = (赔率 × P_model - 1) / (赔率 - 1)，全凯利。
-
-### 模块 3.3：Pinnacle 偏差检查（v2 新增）
-
-对凯利金额施加折扣：≤8% → ×1.0 / 8-15% → ×0.5 / >15% → ×0
-
-### 模块 3.4：仓位管理
-
-四档回撤保护：满血5% / -30%降3% / -50%降2% / -70%停止
-
-### 模块 3.5：人工判断叠加
-
-伤停、默契球、轮换、淘汰赛、天气场地。覆盖幅度 ±10%。
-
----
-
-## L4 · LottoNexus 执行与记录层
-
-- 面板输出：模型概率、Pinnacle 参考、体彩隐含、价值判断、凯利建议、仓位检查
-- 投注执行：手动在体彩 App
-- 记录字段：match_id, date, teams, stage, model_w/d/l, pin_w/d/l, odds_w/d/l, choice, amount, kelly_amt, override, result, payout, profit, balance
-- 代码：lotto_nexus.py
-
----
-
-## L5 · JulesRimet 复盘与迭代层
-
-- ROI 追踪：总投入、回款、盈亏、ROI%、回撤%
-- Brier Score：模型准确度评估
-- 平局专项：平局预测准确率单独分析
-- 策略复盘：凯利偏差、人工覆盖效果、仓位触发频率
-- 调整频率：每 8-10 场，不逐场（防过拟合）
-- 代码：main.py → report()
-
----
-
-## 核心公式
-
-```
-泊松:       P(X=k) = e^(-λ) × λ^k / k!
-预测基准:   WC_AVG = 1.30 (实测)
-对数缩放:   rf = log(avg_rank+1) / log(opp_rank+1)
-主场三档:   东道主1.10 / 地理亲近1.05 / 中立1.00
-Dixon-Coles: ρ = -0.13
-隐含概率:   P = 1 / 赔率
-凯利:       f = (赔率 × P - 1) / (赔率 - 1)
-Pinnacle:   ≤8%正常 / 8-15%减半 / >15%不投
-Brier:      BS = (1/N) × Σ(P - outcome)², 0=完美, 0.33=随机
-时间衰减:   6月1.0 / 12月0.7 / 24月0.4
+Poisson:      P(X=k) = e^(-λ)·λ^k / k!
+prediction:   WC_AVG_PER_TEAM = 1.30   (measured, 4 WCs 2010-2022, 276 matches)
+opponent:     rf = log(avg_rank+1) / log(opp_rank+1)   (log-scale to damp extremes)
+home tiers:   host 1.10 / geo-adjacent 1.05 / neutral 1.00
+Dixon-Coles:  ρ = -0.13
+time decay:   6mo 1.0 / 12mo 0.7 / 24mo 0.4
+Brier:        BS = (1/N)·Σ(P-outcome)²   0=perfect 0.33=random
 ```
 
 ---
 
-## 文件结构
+## Strategy layer (oracle/strategy) — detail in [oracle/README.md](oracle/README.md)
+
+Three things: **betting primitives** (value detection, fractional Kelly = full Kelly × 1/3 × sample discount, Pinnacle deviation check), **hedge + strategy board**, and the **xG luck layer**.
+
+The **strategy board** is the core output: per match it lays out "single / hedge / lottery", each with **five metrics** — win-rate, payout, certainty (model vs market), EV (the true value), risk — **no mechanical filter, no deciding for you**, so AI + human choose. A hedge's true break-even is `guaranteed rate > gap/(1-gap)`.
 
 ```
-OraclePitch/
-├── goal_miner.py        GoalMiner      L1 数据加载与标准化
-├── poly_tracker.py      PolyTracker    L1 Polymarket 情绪追踪
-├── mundial_prophet.py   MundialProphet L2 泊松概率模型
-├── stadia_sphinx.py     StadiaSphinx   L3 决策引擎
-├── lotto_nexus.py       LottoNexus     L4 投注记录
-├── main.py              OraclePitch    主入口 + JulesRimet 复盘
-├── pyproject.toml       uv 依赖管理
-├── uv.lock              锁定依赖版本
-├── data/results.csv     Kaggle 国家队比赛数据
-└── records/bets.csv     投注记录（自动生成）
+implied prob:  P = 1/odds
+frac. Kelly:   f = (odds·P_model - 1)/(odds-1) × 1/3 × sw/(sw+7)
+hedge feasible: 1/o_A + 1/o_B < 1
+hedge true EV:  +EV iff guaranteed rate > gap/(1-gap)
 ```
 
 ---
 
-## 风险提示
+## Feature list
 
-1. 中国体彩返奖率约 75-85%，结构上为负期望
-2. 目标是"少亏+学习"，不是"盈利"
-3. 5000 元娱乐上限，亏完即止
-4. 模型说"有价值"不等于必赢，永远保留人工判断
-5. Pinnacle 偏差大时相信市场，不要相信模型
-6. 凯利+仓位管理是最后防线，永远尊重
+- **Daily strategy board** (`pitch/kickoff.py`): single/hedge/lottery + true EV + xG luck flag + luck-adj advisory line.
+- **Backtests / research** (`crucible/`, all rolling with no look-ahead, artifacts → `crucible/test_output/`):
+  - `backtest_model.py` — model W/D/L backtest: all / group / knockout + missed matches & why
+  - `predict_knockout.py` — group stage → Round-of-32 advancer prediction
+  - `backtest_betting.py` — full betting backtest with AI decisions (single/hedge/lottery) + per-bet P&L
+  - `ablation.py` / `wc_weight.py` / `xg_study.py` — hypothesis checks
+  - `function_check.py` — full functional test (is the code correct)
+
+---
+
+## Core research findings (the honest ones)
+
+| Finding | Conclusion |
+|---|---|
+| The model reads "who's stronger" well | 100% on decided knockout games, 27/32 Round-of-32 |
+| But reading who's stronger ≠ making money | the market is just as accurate, odds price it in, mechanical betting earns no edge and pays the vig |
+| Hedge break-even is a hard line | `rate > gap/(1-gap)`; at lottery prices most hedges don't clear it → still -EV |
+| Tuning Dixon-Coles / sharpening doesn't raise accuracy | in-sample better, out-of-sample worse = overfitting |
+| **xG as a model input** | ❌ pooled optimal cap is unstable, noise, kept out of production |
+| **xG as a luck detector** | ✅ qualitatively flags teams inflated by finishing luck |
+| **xG as an advisory luck-adjusted output layer** | ✅ `luck_adjust` shades a lucky favourite's win into the draw, low-freq/harmless/directionally right, aid not verdict |
+| The model's systematic weakness | **draws** — Poisson's argmax is naturally draw-unfriendly, doesn't affect the "who's stronger" read |
+
+**One-line philosophy**: `hedge thinking` is the only possible alpha (from human judgment: injuries/rotation/motivation); Poisson+Kelly are infrastructure, not a profit source. Every decision watches the **agreement among model / market / xG** — bet big only on consensus, go light or hedge on divergence.
+
+---
+
+## Three-factor discipline
+
+| Factor | Strong at | Blind spot |
+|---|---|---|
+| Model | direction is accurate | margins, doesn't know home altitude/injuries, can't pick draws |
+| Market | well calibrated, holds all info | can be pushed by home hype / public bias |
+| xG | good for spotting luck | single-source small sample; "luck reverts" itself is unproven |
+
+**Stake size ∝ their agreement.** Divergence itself is the reason to bet small, not a reason to trust one of them.
+
+---
+
+## Key parameters
+
+| Where | Parameter | Default | Basis |
+|---|---|---|---|
+| mundial_prophet | WC_AVG_PER_TEAM | 1.30 | measured over 4 WCs, 276 matches |
+| mundial_prophet | RHO | -0.13 | Dixon-Coles 1997; tuning it doesn't raise accuracy |
+| mundial_prophet | shrinkage/prior | sweep-validated optimum | sharpening overfits |
+| stadia_sphinx | KELLY_FRACTION | 1/3 | full Kelly over-bets on small samples |
+| hedge_strategy | FRICTION (backtest policy) | 5% | loose; the true EV line is gap/(1-gap) |
+| mirage | THRESH / luck_adjust k | 1.5 / 0.025 | cumulative \|goals-xG\| threshold / luck-adjust coefficient (low-freq) |
+
+## Glossary
+
+| Term | Meaning |
+|---|---|
+| gap | the outcome a hedge leaves uncovered (the least-likely one) |
+| main / hedge leg | a hedge's two legs (bet more / bet less) |
+| breakthrough | the gap hits → both legs lose → the whole ticket loses |
+| rate | the guaranteed profit % as long as the gap doesn't hit |
+| certainty (cert) | agreement between model prob and the de-vigged market prob |
+
+---
+
+## What's not done (open directions)
+
+Research and engineering directions:
+- **Calibration analysis**: bucket by predicted probability and check the hit-rate matches (needs ≥30 settled matches; bad calibration distorts sizing).
+- **Uncertainty quantification**: currently point estimates only; add Bootstrap / Bayesian posteriors for confidence intervals, use the pessimistic bound downstream.
+- **Tournament weighting**: weight WC-finals history separately from qualifiers to avoid small-sample dilution.
+- **Adaptive Dixon-Coles ρ**: currently fixed at -0.13; re-estimate from completed matches each tournament.
+- **Look-ahead-free H2H**: add a date filter to the H2H adjustment to close the historical-meeting leak in backtests.
+- **Better draw handling**: extend the xG luck-adjustment layer to keep improving Poisson's weak spot on draws.
+
+---
+
+## References
+
+- Maher, M. J. (1982). *Modelling Association Football Scores.* Statistica Neerlandica, 36(3), 109–118. — the foundational Poisson model for football scores, which Dixon-Coles extends.
+- Dixon, M. J., & Coles, S. G. (1997). *Modelling Association Football Scores and Inefficiencies in the Football Betting Market.* Journal of the Royal Statistical Society: Series C (Applied Statistics), 46(2), 265–280. [doi:10.1111/1467-9876.00065](https://doi.org/10.1111/1467-9876.00065) — the basis for this project's Poisson low-score correction (ρ) and handicap-line probabilities.
+- Kelly, J. L. (1956). *A New Interpretation of Information Rate.* Bell System Technical Journal, 35(4), 917–926. — the Kelly criterion, from which this project's fractional-Kelly staking derives.
+- Brier, G. W. (1950). *Verification of Forecasts Expressed in Terms of Probability.* Monthly Weather Review, 78(1), 1–3. — the Brier score used to assess probability calibration.
+
+---
+
+## Risk notes
+
+1. Sports betting is a negative-sum game and structurally -EV — **not a profit tool, and it gives no betting advice**.
+2. The model saying "value" ≠ a sure win; always keep human judgment.
+3. When the model and the market diverge clearly — backtests suggest the divergence is usually the model being off (the market has priced in the information) — lean cautious (light stake / hedge) rather than doubling down on the model.
+4. Gambling carries risk; for learning and research only.

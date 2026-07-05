@@ -1,32 +1,37 @@
-# crucible — 熔炉
+# crucible — the forge
 
-> 模型在这里经受历史数据的烈火淬炼。所有**研究实验、回测、假设验证**及其数据都放这儿，
-> 跟 `oraclepitch/`（生产代码）分开。**生产只放"验证过的东西"，crucible 放"正在试/已试的东西"。**
+> **English** · [中文](README.zh-CN.md)
 
-## 运行约定
-所有脚本从**仓库根目录**跑（`python crucible/xxx.py`），脚本内部已自动把根目录加进 import 路径。
-数据读 `data/`（生产）与 `crucible/data/`（研究专用，如 StatsBomb）。
+> Where the model is tempered in the fire of historical data. All **research experiments, backtests, and hypothesis checks** and their data live here, separate from `oracle/` (production code). **Production holds only what's been validated; crucible holds what's being / has been tried.**
 
-## 目录
+## Run convention
+Run every script from the **repo root** (`python crucible/xxx.py`); each script already adds the root to its import path. Data is read from `data/` (production) and `crucible/data/` (research-only, e.g. StatsBomb).
+
+## Contents
 ```
 crucible/
-├── compare_xg.py       xG vs 进球 vs 射门 vs 射正 底座对决 (StatsBomb 2018/2022 leave-one-out)
-├── ablation.py         Q1 消融——贝叶斯收缩 / 对手校正 各值多少
-├── wc_weight.py        方向1 世界杯正赛额外权重扫描
-├── xg_overlay.py       方向2 世界杯 xG 叠加进模型 (2026单届)
-├── xg_pooled.py        方向2 收尾——三届合池 + 定向截断运气(cap)全曲线扫描
-├── backtest_model.py   纯模型胜平负回测 (冻结 vs 滚动)
-├── backtest_daily.py   带赔率的对冲/单注滚动回测 (ROI/回撤/最大连败)
-├── predict_knockout.py 小组赛→32强晋级预测验证
+├── ablation.py         Q1 ablation — how much are Bayesian shrinkage / opponent correction worth
+├── wc_weight.py        Direction 1: extra weight for WC finals matches (sweep)
+├── xg_study.py         Direction 2 xG: base bake-off + 3-tournament pooled cap sweep (one file, two modes)
+├── backtest_model.py   rolling model W/D/L backtest: all / group / knockout + missed matches & why  → prediction_report.txt
+├── predict_knockout.py group stage → Round-of-32 advancer prediction (rolling)  → knockout_r32.txt
+├── backtest_betting.py full betting backtest, AI decisions (single/hedge/lottery) + per-bet P&L  → betting_backtest.txt
+├── backtest_daily.py   odds-driven mechanical hedge/single rolling backtest (decide policy, ROI/drawdown)  → backtest_daily.txt
+├── function_check.py   full functional test — is the code "correct" (vs backtests testing if the model is "good")  → test_report.json
+├── test_output/        artifacts of all the scripts above (gitignored)
 └── data/
-    └── statsbomb_wc.csv  2018/2022 世界杯 每队 xG/射门/射正 (128场, 研究专用)
+    └── statsbomb_wc.csv  2018/2022 WC per-team xG/shots/SoT (128 matches, research-only)
 ```
 
-## 结论（已跑完）
+> **Backtest vs test**: backtests (backtest_*/ablation/xg_*) ask whether the model/strategy is **good**, and output research findings; `function_check.py` asks whether the code is **correct**, and outputs pass/fail. Both go through the forge, for different purposes.
 
-- **compare_xg**：**纯世界杯模型**里射门≈xG>进球（小样本进球太吵，xG去噪有用）。
-- **Q1 消融（ablation.py）**：**贝叶斯收缩=承重墙**（去掉 Brier +0.067、有胜负命中 83%→70%）；**对手校正可疑**（去掉 Brier 几乎不变、方向命中反升）——待在含鱼腩的世预赛样本上再验证。
-- **方向1 世界杯超权（wc_weight.py）**：微弱单调正效应，最优≈3x（Brier -0.002），10x 过拟合。小杠杆。
-- **方向2 xG（xg_overlay.py + xg_pooled.py）**：**xG 叠加进 24 个月模型不提升、不泛化**——整体替换单调变差；"定向截断运气"cap 版在 2026 单届看似最优 cap≈1.5，但**三届合池最优 cap 不稳定**（2018要进球、2022要纯xG、2026要cap1.5，互相抵消，全在噪音里）。**结论：xG 不进生产模型。** 但 xG 当**单场"运气探测器"**有用 → 已落地为 `oraclepitch/strategy/mirage.py`（不改模型，下注时照出战绩靠终结运气刷高的队）。
+## Findings (already run)
 
-**方法论收获**：证否一个用法（xG当模型底座）、找到另一个正确用法（xG当运气探测器），比盲目上线 xG 值钱。这就是 crucible 的价值。
+- **xG base bake-off (xg_study.py bakeoff)**: in a pure-WC model shots ≈ xG > goals (small-sample goals are noisy, xG denoises) — but that's only "single-tournament" good.
+- **Q1 ablation (ablation.py)**: **Bayesian shrinkage = load-bearing wall** (removing it: Brier +0.067, decisive hits 83%→70%); **opponent correction is suspect** (removing it barely moves Brier, direction hits even rise) — to be re-checked on the minnow-heavy qualifier sample.
+- **Direction 1 WC over-weight (wc_weight.py)**: a weak monotone positive effect, optimum ≈3x (Brier -0.002), 10x overfits. A small lever.
+- **Direction 2 xG (xg_study.py pooled)**: **overlaying xG into the 24-month model does not help and does not generalize** — full replacement monotonically worse; the "targeted de-luck" cap looked optimal at ≈1.5 for 2026 alone, but **pooled across three tournaments the optimal cap is unstable** (2018 wants goals, 2022 wants pure xG, 2026 wants cap 1.5, they cancel out — all noise). **Conclusion: xG stays out of the production model.** But xG as a per-match **luck detector** is useful → shipped as `oracle/strategy/mirage.py` (doesn't touch the model; flags teams whose results are inflated by finishing luck).
+
+- **Third use of xG = an advisory "luck-adjusted output layer" (mirage.luck_adjust, 2026-07-05)**: not a model input, doesn't change bet sizing; it just shades the model's W/D/L — a lucky favourite's win prob down, into the draw — **as a judgment cue for a human**. Full rolling backtest (90 matches, no look-ahead): direction 62%→63% (knockout 83%→89%), Brier roughly flat, only 1 of 90 picks flipped (Netherlands→draw, correctly, no wrong flips). **Low-frequency, harmless, directionally right** — wired into the kickoff board as an advisory line by default. It proves: the same xG signal is noise as a model input, but correct as an advisory output layer.
+
+**Methodological takeaway**: disproving one use (xG as a model base) and finding two correct uses (luck detector + output-layer luck adjustment) is worth more than shipping xG blindly. That's the value of crucible.

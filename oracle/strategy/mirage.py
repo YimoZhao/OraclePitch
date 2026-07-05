@@ -1,15 +1,19 @@
 """
 mirage.py — xG luck detector (betting cross-check, NOT a model input)
 =====================================================================
-Research finding (crucible/xg_pooled.py): overlaying xG into the 24-month
+Research finding (crucible/xg_study.py): overlaying xG into the 24-month
 strength model does not help and does not generalize, so xG stays OUT of the
 mundial_prophet lambda computation. But xG does reveal which teams' recent
 results are inflated (or deflated) by finishing luck — surfaced as a "luck
-warning" in matchday.
+warning" in the kickoff board.
+
+Two surfaced signals (both advisory, neither touches the model or the bet sizing):
+  luck_note(home, away)   -> a one-line warning for extreme luck outliers
+  luck_adjust(probs, ...) -> the same W/D/L shaded a little toward the draw for a
+                             finishing-lucky favourite (an aid to judgement, not a verdict)
 
 Data: data/wc2026_fotmob.csv (real xG scraped by oracle/scout/fetch_fotmob.py).
-Usage: from oracle.strategy.mirage import luck_note
-       note = luck_note("Mexico", "England")   # non-empty only for extreme outliers
+Usage: from oracle.strategy.mirage import luck_note, luck_adjust
 """
 
 import csv, os
@@ -61,3 +65,25 @@ def luck_note(home, away):
                 else "wasted chances, may be under-rated"
             notes.append(f"{norm(t)} scored {l['goals']:.0f} vs xG {l['xg']:.1f} ({l['diff']:+.1f}) {tag}")
     return "  WARN xG luck: " + " | ".join(notes) if notes else ""
+
+
+def luck_adjust(probs, home, away, k=0.025, cap=0.12):
+    """ADVISORY output layer: shade a finishing-lucky team's win prob down, into the draw.
+
+    NOT a model input and NOT used to size bets — it only surfaces a second, more
+    sceptical read of the SAME model output, so a human sees "this favourite has been
+    riding finishing luck, its win chance is probably a bit lower / the draw a bit
+    higher". diff>0 = scored above xG (lucky, likely over-rated) -> lower that side's win.
+
+    Verified on 2026 WC (crucible): rolling, it changed the top pick in only ~1/90 games
+    (Netherlands->draw, correctly) — low-frequency, no wrong flips, direction slightly up,
+    Brier flat. So: an aid to judgement, never an override.
+    """
+    dh = (team_luck(home) or {"diff": 0.0})["diff"]
+    da = (team_luck(away) or {"diff": 0.0})["diff"]
+    W, D, L = probs["W"], probs["D"], probs["L"]
+    W2 = W * (1.0 - max(-cap, min(cap, k * dh)))   # home over-performed -> win down
+    L2 = L * (1.0 - max(-cap, min(cap, k * da)))   # away over-performed -> away-win down
+    D2 = D + (W - W2) + (L - L2)                    # freed mass -> the draw
+    s = W2 + D2 + L2
+    return {"W": W2 / s, "D": D2 / s, "L": L2 / s}
